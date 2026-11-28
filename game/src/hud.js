@@ -1,8 +1,12 @@
-// The heads-up display: shards, the big tide clock, height above the sea, the hotbar and the two
-// full screens (title and the end-of-run summary). All of it is DOM over the canvas, so the text
-// stays crisp at any window size.
+// The heads-up display. It is plain DOM layered over the canvas, so text stays sharp at any window
+// size: the Sunshard count, the big tide clock, the height readout, the hotbar, plus the title and
+// end-of-run screens. Nothing here decides a rule; it only paints what the game object reports.
 
 import { BLOCK_TYPES, PLACEABLE } from './blocks.js';
+
+const SHARD_GOAL = 6;
+
+const hex = (value) => `#${value.toString(16).padStart(6, '0')}`;
 
 export function createHud() {
   const el = {
@@ -13,7 +17,7 @@ export function createHud() {
     level: document.getElementById('tide-level'),
     tide: document.getElementById('tide'),
     hotbar: document.getElementById('hotbar'),
-    warn: document.getElementById('warning'),
+    warning: document.getElementById('warning'),
     title: document.getElementById('title'),
     end: document.getElementById('end'),
     endTitle: document.getElementById('end-title'),
@@ -22,48 +26,51 @@ export function createHud() {
     endHeight: document.getElementById('end-height'),
     endTime: document.getElementById('end-time'),
     endScore: document.getElementById('end-score'),
-    restart: document.getElementById('restart'),
-    play: document.getElementById('play'),
     mute: document.getElementById('mute-note'),
   };
 
-  const slots = [];
-  for (let i = 0; i < PLACEABLE.length; i += 1) {
-    const type = PLACEABLE[i];
+  // Build the six hotbar slots once; paint only ever updates their text and classes.
+  const slots = PLACEABLE.map((type, index) => {
     const def = BLOCK_TYPES[type];
-    const slot = document.createElement('button');
-    slot.className = 'slot';
-    slot.type = 'button';
-    slot.dataset.index = String(i);
-    slot.innerHTML = `<span class="key">${i + 1}</span><span class="swatch" style="--swatch:#${def.side.toString(16).padStart(6, '0')}"></span><span class="name">${def.name}</span><span class="count">0</span>`;
-    el.hotbar.appendChild(slot);
-    slots.push(slot);
-  }
+    const node = document.createElement('button');
+    node.className = 'slot';
+    node.type = 'button';
+    node.dataset.index = String(index);
+    node.innerHTML = '<span class="key">' + (index + 1) + '</span>'
+      + '<span class="swatch" style="--swatch:' + hex(def.side) + '"></span>'
+      + '<span class="name">' + def.name + '</span>'
+      + '<span class="count">0</span>';
+    el.hotbar.appendChild(node);
+    return node;
+  });
+  const counts = slots.map((node) => node.querySelector('.count'));
 
-  let lastSlot = -1;
-  let lastWarning = null;
+  let shownSlot = -1;
+  let shownWarning = null;
 
-  function paint(rundown) {
-    const { run, inventory, slot } = rundown;
-    el.shards.textContent = `${run.shards} / 6`;
+  function paint(state) {
+    const { run, inventory, slot } = state;
+
+    el.shards.textContent = `${run.shards} / ${SHARD_GOAL}`;
     el.height.textContent = `${Math.max(0, Math.round(run.height))} m`;
 
-    const seconds = Math.max(0, Math.ceil(run.untilRise));
-    el.clock.textContent = String(seconds).padStart(2, '0');
+    el.clock.textContent = String(Math.max(0, Math.ceil(run.untilRise))).padStart(2, '0');
     el.level.textContent = `waterline +${run.tideHeight}`;
     el.tide.classList.toggle('urgent', run.warning);
 
-    if (run.warning !== lastWarning) {
-      el.warn.classList.toggle('on', run.warning);
-      lastWarning = run.warning;
+    if (run.warning !== shownWarning) {
+      el.warning.classList.toggle('on', run.warning);
+      shownWarning = run.warning;
     }
-    if (slot !== lastSlot) {
+
+    if (slot !== shownSlot) {
       slots.forEach((node, index) => node.classList.toggle('active', index === slot));
-      lastSlot = slot;
+      shownSlot = slot;
     }
+
     for (let i = 0; i < PLACEABLE.length; i += 1) {
       const count = inventory[PLACEABLE[i]] ?? 0;
-      slots[i].querySelector('.count').textContent = String(count);
+      counts[i].textContent = String(count);
       slots[i].classList.toggle('empty', count <= 0);
     }
   }
@@ -73,7 +80,7 @@ export function createHud() {
     el.hud.classList.toggle('hidden', !playing);
     el.title.classList.toggle('hidden', mode !== 'title');
     el.end.classList.toggle('hidden', mode !== 'won' && mode !== 'lost');
-    if (mode !== 'title') el.warn.classList.remove('on');
+    if (!playing) el.warning.classList.remove('on');
   }
 
   function showEnd(run) {
@@ -83,7 +90,7 @@ export function createHud() {
     el.endReason.textContent = won
       ? 'You climbed above the waterline and rang the Beacon.'
       : run.endReason;
-    el.endShards.textContent = `${run.shards} / 6`;
+    el.endShards.textContent = `${run.shards} / ${SHARD_GOAL}`;
     el.endHeight.textContent = `${Math.round(run.heightReached)} m`;
     el.endTime.textContent = `${Math.floor(run.elapsed)} s`;
     el.endScore.textContent = String(run.score);

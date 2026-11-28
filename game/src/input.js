@@ -1,7 +1,8 @@
-// Keyboard, mouse look with pointer lock, and the click edits. The loop asks for what happened since
-// the last frame and the input keeps no game state, so a screenshot scene can drive the same code.
+// Input is collected here and handed to the loop one frame at a time. Look and click are consumed
+// with take* methods, held keys are read as state; the module keeps no game state of its own, so
+// the same code can be driven by the real keyboard or by a scripted frame.
 
-const KEY_CODES = {
+const MOVE_KEYS = {
   forward: ['KeyW', 'ArrowUp'],
   back: ['KeyS', 'ArrowDown'],
   left: ['KeyA', 'ArrowLeft'],
@@ -9,63 +10,74 @@ const KEY_CODES = {
   jump: ['Space'],
 };
 
+const SLOT_COUNT = 6;
+
 export function createInput(canvas) {
   const held = new Set();
+  const cleanups = [];
   let lookX = 0;
   let lookY = 0;
-  let breakClicked = false;
-  let placeClicked = false;
-  let slot = -1;
-  let restart = false;
-  let mute = false;
+  let breakQueued = false;
+  let placeQueued = false;
+  let slotQueued = -1;
+  let restartQueued = false;
+  let muteQueued = false;
   let locked = false;
-  const listeners = [];
 
-  const on = (target, type, handler, options) => {
+  function on(target, type, handler, options) {
     target.addEventListener(type, handler, options);
-    listeners.push(() => target.removeEventListener(type, handler, options));
-  };
+    cleanups.push(() => target.removeEventListener(type, handler, options));
+  }
+
+  const isHeld = (codes) => codes.some((code) => held.has(code));
 
   on(window, 'keydown', (event) => {
     if (event.code === 'Space') event.preventDefault();
     held.add(event.code);
-    if (event.code === 'KeyR') restart = true;
-    if (event.code === 'KeyM') mute = true;
+    if (event.code === 'KeyR') restartQueued = true;
+    if (event.code === 'KeyM') muteQueued = true;
     const digit = /^Digit([1-6])$/.exec(event.code);
-    if (digit) slot = Number(digit[1]) - 1;
+    if (digit) slotQueued = Number(digit[1]) - 1;
   });
+
   on(window, 'keyup', (event) => {
     held.delete(event.code);
   });
+
   on(window, 'blur', () => held.clear());
 
   on(canvas, 'mousedown', (event) => {
     if (!locked) return;
-    if (event.button === 0) breakClicked = true;
-    if (event.button === 2) placeClicked = true;
+    if (event.button === 0) breakQueued = true;
+    if (event.button === 2) placeQueued = true;
   });
+
   on(canvas, 'contextmenu', (event) => event.preventDefault());
+
   on(window, 'mousemove', (event) => {
     if (!locked) return;
     lookX += event.movementX || 0;
     lookY += event.movementY || 0;
   });
+
   on(window, 'wheel', (event) => {
     if (!locked) return;
-    const dir = Math.sign(event.deltaY);
-    if (dir !== 0) slot = ((slot < 0 ? 0 : slot) + dir + 6) % 6;
+    const direction = Math.sign(event.deltaY);
+    if (direction !== 0) {
+      const base = slotQueued < 0 ? 0 : slotQueued;
+      slotQueued = (base + direction + SLOT_COUNT) % SLOT_COUNT;
+    }
     event.preventDefault();
   }, { passive: false });
 
-  const onLockChange = () => {
+  on(document, 'pointerlockchange', () => {
     locked = document.pointerLockElement === canvas;
-  };
-  on(document, 'pointerlockchange', onLockChange);
+  });
 
   return {
     dispose() {
-      for (const remove of listeners) remove();
-      listeners.length = 0;
+      for (const cleanup of cleanups) cleanup();
+      cleanups.length = 0;
     },
     get locked() {
       return locked;
@@ -77,14 +89,13 @@ export function createInput(canvas) {
       if (document.pointerLockElement === canvas) document.exitPointerLock();
     },
     move() {
-      const forward = (KEY_CODES.forward.some((code) => held.has(code)) ? 1 : 0)
-        - (KEY_CODES.back.some((code) => held.has(code)) ? 1 : 0);
-      const strafe = (KEY_CODES.right.some((code) => held.has(code)) ? 1 : 0)
-        - (KEY_CODES.left.some((code) => held.has(code)) ? 1 : 0);
-      return { forward, strafe };
+      return {
+        forward: (isHeld(MOVE_KEYS.forward) ? 1 : 0) - (isHeld(MOVE_KEYS.back) ? 1 : 0),
+        strafe: (isHeld(MOVE_KEYS.right) ? 1 : 0) - (isHeld(MOVE_KEYS.left) ? 1 : 0),
+      };
     },
     jump() {
-      return KEY_CODES.jump.some((code) => held.has(code));
+      return isHeld(MOVE_KEYS.jump);
     },
     takeLook() {
       const look = { x: lookX, y: lookY };
@@ -93,28 +104,28 @@ export function createInput(canvas) {
       return look;
     },
     takeBreak() {
-      const value = breakClicked;
-      breakClicked = false;
+      const value = breakQueued;
+      breakQueued = false;
       return value;
     },
     takePlace() {
-      const value = placeClicked;
-      placeClicked = false;
+      const value = placeQueued;
+      placeQueued = false;
       return value;
     },
     takeSlot() {
-      const value = slot;
-      slot = -1;
+      const value = slotQueued;
+      slotQueued = -1;
       return value;
     },
     takeRestart() {
-      const value = restart;
-      restart = false;
+      const value = restartQueued;
+      restartQueued = false;
       return value;
     },
     takeMute() {
-      const value = mute;
-      mute = false;
+      const value = muteQueued;
+      muteQueued = false;
       return value;
     },
   };

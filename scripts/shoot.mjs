@@ -1,21 +1,25 @@
-// Screenshot helper: headless Edge over the DevTools protocol, JPEG straight out of the page.
+// One JPEG out of headless Edge, through the DevTools protocol. It waits for the page's own
+// window.__shotReady signal, so a staged scene is captured only after it has painted.
+//
 // usage: node scripts/shoot.mjs <url> <out.jpg> [width] [height] [waitMs]
+
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const [url, outFile, widthArg, heightArg, waitArg] = process.argv.slice(2);
+const [url, outFile, widthArg, heightArg, extraWaitArg] = process.argv.slice(2);
 const width = Number(widthArg ?? 1280);
 const height = Number(heightArg ?? 800);
-const extraWait = Number(waitArg ?? 0);
+const extraWait = Number(extraWaitArg ?? 0);
+
 const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const profile = mkdtempSync(join(tmpdir(), 'tideforge-shoot-'));
-const port = 9400 + Math.floor(Math.random() * 300);
+const debugPort = 9400 + Math.floor(Math.random() * 300);
 
-const child = spawn(EDGE, [
+const browser = spawn(EDGE, [
   '--headless=new',
-  `--remote-debugging-port=${port}`,
+  `--remote-debugging-port=${debugPort}`,
   `--user-data-dir=${profile}`,
   '--no-first-run',
   '--no-default-browser-check',
@@ -30,23 +34,23 @@ const child = spawn(EDGE, [
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function findTarget() {
+async function firstPage() {
   for (let attempt = 0; attempt < 80; attempt += 1) {
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/json/list`);
+      const response = await fetch(`http://127.0.0.1:${debugPort}/json/list`);
       const list = await response.json();
-      const page = list.find((target) => target.type === 'page');
+      const page = list.find((entry) => entry.type === 'page');
       if (page) return page;
     } catch {
-      // browser is still starting
+      // the browser is still starting
     }
     await sleep(150);
   }
   throw new Error('headless browser never came up');
 }
 
-const target = await findTarget();
-const socket = new WebSocket(target.webSocketDebuggerUrl);
+const page = await firstPage();
+const socket = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise((resolve, reject) => {
   socket.addEventListener('open', resolve, { once: true });
   socket.addEventListener('error', reject, { once: true });
@@ -55,20 +59,23 @@ await new Promise((resolve, reject) => {
 let nextId = 1;
 const pending = new Map();
 const problems = [];
+
 socket.addEventListener('message', (event) => {
   const message = JSON.parse(event.data);
   if (message.id && pending.has(message.id)) {
-    const { resolve, reject } = pending.get(message.id);
+    const request = pending.get(message.id);
     pending.delete(message.id);
-    if (message.error) reject(new Error(JSON.stringify(message.error)));
-    else resolve(message.result);
+    if (message.error) request.reject(new Error(JSON.stringify(message.error)));
+    else request.resolve(message.result);
     return;
   }
   if (message.method === 'Runtime.exceptionThrown') {
-    problems.push(`exception: ${message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text}`);
+    const details = message.params.exceptionDetails;
+    problems.push(`exception: ${details.exception?.description ?? details.text}`);
   }
   if (message.method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(message.params.type)) {
-    problems.push(`console.${message.params.type}: ${message.params.args.map((arg) => arg.value ?? arg.description).join(' ')}`);
+    const text = message.params.args.map((arg) => arg.value ?? arg.description).join(' ');
+    problems.push(`console.${message.params.type}: ${text}`);
   }
 });
 
@@ -89,25 +96,43 @@ async function evaluate(expression) {
 try {
   await send('Page.enable');
   await send('Runtime.enable');
-  await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+  await send('Emulation.setDeviceMetricsOverride', {
+    width,
+    height,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
   await send('Page.navigate', { url });
+
+  // A staged shot raises __shotReady; a plain page is captured once it has finished loading.
   for (let attempt = 0; attempt < 160; attempt += 1) {
     await sleep(100);
-    if (await evaluate('window.__shotReady === true || (window.__shotReady === undefined && document.readyState === "complete" && !new URLSearchParams(location.search).has("shot"))')) break;
+    const done = await evaluate('window.__shotReady === true'
+      + ' || (window.__shotReady === undefined'
+      + ' && document.readyState === "complete"'
+      + ' && !new URLSearchParams(location.search).has("shot"))');
+    if (done) break;
   }
   await sleep(700 + extraWait);
-  const shot = await send('Page.captureScreenshot', { format: 'jpeg', quality: 90, captureBeyondViewport: false });
-  writeFileSync(outFile, Buffer.from(shot.data, 'base64'));
+
+  const capture = await send('Page.captureScreenshot', {
+    format: 'jpeg',
+    quality: 90,
+    captureBeyondViewport: false,
+  });
+  const bytes = Buffer.from(capture.data, 'base64');
+  writeFileSync(outFile, bytes);
+
   const title = await evaluate('document.title');
-  console.log(`wrote ${outFile} (${Buffer.from(shot.data, 'base64').length} bytes) from "${title}"`);
+  console.log(`wrote ${outFile} (${bytes.length} bytes) from "${title}"`);
   for (const problem of problems) console.log(`  ${problem}`);
 } finally {
   socket.close();
-  child.kill();
+  browser.kill();
   await sleep(300);
   try {
     rmSync(profile, { recursive: true, force: true });
   } catch {
-    // profile dir cleanup is best effort
+    // profile cleanup is best effort
   }
 }

@@ -1,9 +1,9 @@
-// Tideforge's hand-in (Node 22, standard library only). The game is game/: static files, one vendored
-// three.js build and no network at runtime. This program copies game/ and screenshots/ beside it into
-// the output directory, then writes dossier.json with the kit's vendored make.fun library so the
-// judge reads the same summary the gate rebuilds.
+// Tideforge's hand-in, in Node 22 and nothing but the standard library. The game itself is game/:
+// static files, one vendored three.js build, no network at runtime. This program copies game/ and
+// screenshots/ beside itself into the output directory, then writes dossier.json using the kit's
+// vendored make.fun library, so the dossier on disk is the one the gate would rebuild.
 //
-//   node serve.ts                      play it at http://localhost:8080
+//   node serve.ts                       play at http://localhost:8080
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -16,22 +16,22 @@ const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
 mkdirSync(outputDir, { recursive: true });
 
-// Start from a clean slate: a stale file left in the output directory would make the dossier the
-// gate rebuilds differ from the one written here.
+// Clear what this program owns before copying: a stale file would make the dossier on disk differ
+// from the dossier the gate rebuilds from game/ and screenshots/.
 const gameTarget = join(outputDir, 'game');
-const shotTarget = join(outputDir, 'screenshots');
-rmSync(gameTarget, { recursive: true, force: true });
-rmSync(shotTarget, { recursive: true, force: true });
+const shotsTarget = join(outputDir, 'screenshots');
+for (const stale of [gameTarget, shotsTarget]) rmSync(stale, { recursive: true, force: true });
 rmSync(join(outputDir, 'dossier.json'), { force: true });
 
 cpSync(join(here, 'game'), gameTarget, { recursive: true });
-mkdirSync(shotTarget, { recursive: true });
+mkdirSync(shotsTarget, { recursive: true });
 if (existsSync(join(here, 'screenshots'))) {
-  cpSync(join(here, 'screenshots'), shotTarget, { recursive: true });
+  cpSync(join(here, 'screenshots'), shotsTarget, { recursive: true });
 }
 
-// The scorer's own caps: the text budget shapes the bytes; the rest refuse an entry the gate would
-// refuse (more than four screenshots or one over 256 KiB, more than 993 files in game/ or 48 MiB).
+// The scorer's caps, passed through unchanged: text_max_bytes shapes the dossier's bytes, and the
+// rest refuse an entry the gate would refuse (over four screenshots, an image over 256 KiB, more
+// than 993 game entries or 48 MiB of game).
 const dossier = buildDossier(outputDir, {
   text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: 262144 },

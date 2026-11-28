@@ -7,10 +7,10 @@
 A floating voxel island over a glowing sea, with a tide that eats it from below.
 
 Every 45 seconds the luminous tide climbs one layer and melts every block in it. The island is your
-only ground, and it is on a timer: the only way to survive is to build upward, because a block you
-place above the waterline hardens into **Sunstone** and holds when the sea reaches it. Gather the six
-**Sunshards** buried low in the rock, raise a tower, and touch the **Beacon** hanging at y≈30 above
-the island's peak.
+only ground, and it is on a timer, so the only way to survive is to build upward: a block you place
+above the waterline hardens into **Sunstone** and holds when the sea reaches it. Gather the six
+**Sunshards** buried low in the rock, raise a tower, and touch the **Beacon** that hangs at y≈30
+above the island's peak.
 
 Built with Freebuff for make.fun's *Make Minecraft (with a twist!)* bounty.
 
@@ -22,7 +22,7 @@ node serve.ts
 
 then open <http://localhost:8080>. The game is plain static files under `game/`: three.js r128 is
 vendored at `game/vendor/three.min.js`, every other sound and image is generated in code, and
-nothing is requested over the network at runtime.
+nothing is requested over the network at runtime. It plays offline in desktop Chrome.
 
 | Control | Action |
 | --- | --- |
@@ -37,7 +37,7 @@ nothing is requested over the network at runtime.
 | `Esc` | release the mouse |
 
 **Win:** touch the Beacon. **Lose:** fall into the sea, or let the tide melt the ground under your
-feet. The end screen shows Sunshards collected, height reached and time survived, and the score is
+feet. The end screen shows Sunshards collected, height reached and time survived; the score is
 Sunshards + seconds of island left.
 
 ## The island

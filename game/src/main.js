@@ -1,6 +1,6 @@
-// Boot and the one loop: read the input, advance the game, move the camera, paint the frame.
-// ?seed=N fixes the island; ?shot=title|play|shard|beacon stages a still instead and sets
-// window.__shotReady once it has painted.
+// Boot and the one loop. It reads the URL for a seed (or a screenshot scene), builds the world and
+// the renderer, then either paints a staged still and raises window.__shotReady, or runs the game:
+// collect input, advance the game, aim the camera, paint the frame.
 
 import { createAudio } from './audio.js';
 import { MODE_LOST, MODE_PLAY, MODE_TITLE, MODE_WON, createGame } from './game.js';
@@ -12,9 +12,9 @@ import { stageShot } from './shots.js';
 import { createWorld } from './world.js';
 
 const params = new URLSearchParams(window.location.search);
-const shot = params.get('shot');
-const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
-const seed = Number.isInteger(seedParam) ? seedParam >>> 0 : Math.floor(Math.random() * 4294967296);
+const shotName = params.get('shot');
+const seedRaw = Number.parseInt(params.get('seed') ?? '', 10);
+const seed = Number.isInteger(seedRaw) ? seedRaw >>> 0 : Math.floor(Math.random() * 4294967296);
 
 const canvas = document.getElementById('view');
 const world = createWorld(seed);
@@ -22,7 +22,8 @@ const render = createRender(canvas, world);
 const audio = createAudio();
 const hud = createHud();
 const game = createGame({ world, render, audio, hud });
-// Handy for the browser console and for the build's own checks; the game never depends on it.
+
+// A handle for the console and the build's checks. The game itself never reads it.
 window.__tideforge = { game, world, render, seed };
 
 function fit() {
@@ -47,21 +48,26 @@ function runShot(name) {
 
 function runGame() {
   const input = createInput(canvas);
+
+  // A pause card, shown whenever a live run has lost the pointer lock.
   const pause = document.createElement('div');
   pause.id = 'pause';
   pause.className = 'screen hidden';
-  pause.innerHTML = '<div class="card"><div class="eyebrow">Tideforge</div><h2 style="margin:0 0 8px">Paused</h2>'
+  pause.style.zIndex = '9';
+  pause.innerHTML = '<div class="card"><div class="eyebrow">Tideforge</div>'
+    + '<h2 style="margin:0 0 8px">Paused</h2>'
     + '<p style="margin:0 0 18px;color:rgba(255,240,220,0.8)">The tide waits while your cursor is free.</p>'
     + '<button class="cta" type="button" id="resume">Click to resume</button></div>';
   document.body.appendChild(pause);
+
   const resume = pause.querySelector('#resume');
-  pause.style.zIndex = '9';
 
   const begin = () => {
     audio.unlock();
     game.start();
     input.lock();
   };
+
   document.getElementById('play').addEventListener('click', begin);
   document.getElementById('restart').addEventListener('click', begin);
   resume.addEventListener('click', () => input.lock());
@@ -84,16 +90,11 @@ function runGame() {
     const breaking = input.takeBreak();
     const placing = input.takePlace();
     if (input.takeMute()) hud.setMuted(audio.toggleMute());
-
     if (input.takeRestart() && (mode === MODE_WON || mode === MODE_LOST)) begin();
 
-    if (mode === MODE_PLAY && !input.locked) {
-      pause.classList.remove('hidden');
-    } else {
-      pause.classList.add('hidden');
-    }
-
     const frozen = mode === MODE_PLAY && !input.locked;
+    pause.classList.toggle('hidden', !frozen);
+
     if (!frozen) {
       game.update(dt, {
         look,
@@ -105,16 +106,18 @@ function runGame() {
       });
     }
 
+    const camera = render.camera;
+    camera.rotation.order = 'YXZ';
     if (game.run.mode === MODE_TITLE) {
-      const camera = render.camera;
-      camera.rotation.order = 'YXZ';
       const angle = clock * 0.075;
-      camera.position.set(world.size * 0.5 + Math.cos(angle) * 50, 26, world.size * 0.5 + Math.sin(angle) * 50);
+      camera.position.set(
+        world.size * 0.5 + Math.cos(angle) * 50,
+        26,
+        world.size * 0.5 + Math.sin(angle) * 50,
+      );
       camera.lookAt(world.size * 0.5, 6, world.size * 0.5);
     } else {
       const player = game.player;
-      const camera = render.camera;
-      camera.rotation.order = 'YXZ';
       camera.position.set(player.x, player.y + EYE_HEIGHT, player.z);
       camera.rotation.set(player.pitch, player.yaw, 0);
     }
@@ -127,5 +130,5 @@ function runGame() {
   requestAnimationFrame(frame);
 }
 
-if (shot) runShot(shot);
+if (shotName) runShot(shotName);
 else runGame();

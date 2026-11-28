@@ -1,6 +1,6 @@
-// Every block Tideforge knows, with its own name and a flat procedural palette (no textures).
-// A block's top face reads brighter than its sides, its underside darker, so the low-poly shapes
-// stay legible without any art files. Sunshard and Sunstone glow on their own.
+// The seven materials Tideforge is made of. There are no textures: each block carries a top, side
+// and bottom colour, painted into the mesh as vertex colours, so a block reads as lit from above
+// without a single image file. Sunshard and Sunstone add a little emissive glow of their own.
 
 export const AIR = 0;
 export const MEADOW = 1;
@@ -11,6 +11,7 @@ export const CLOUDWOOD = 5;
 export const LEAFPUFF = 6;
 export const SUNSTONE = 7;
 
+/** Indexed by block id, so BLOCK_TYPES[type] is the definition and AIR has none. */
 export const BLOCK_TYPES = [
   null,
   { id: MEADOW, name: 'Meadow', top: 0x8cc257, side: 0x5f9440, bottom: 0x6f4628, glow: 0 },
@@ -22,14 +23,18 @@ export const BLOCK_TYPES = [
   { id: SUNSTONE, name: 'Sunstone', top: 0xf7d070, side: 0xeab13d, bottom: 0xc9902a, glow: 0.45 },
 ];
 
-// The six blocks the hotbar offers, in slot order (1-6).
+/** Slots 1-6 of the hotbar, in order: the six blocks a player may place. */
 export const PLACEABLE = [MEADOW, LOAM, CRAGSTONE, CLOUDWOOD, LEAFPUFF, SUNSHARD];
 
 export function blockName(type) {
-  return type > 0 && BLOCK_TYPES[type] ? BLOCK_TYPES[type].name : 'Air';
+  const def = BLOCK_TYPES[type];
+  return def ? def.name : 'Air';
 }
 
-/** A placed block above the waterline hardens into tide-proof Sunstone. */
+/**
+ * What a block becomes when it is placed: above the current waterline it hardens into Sunstone,
+ * which the tide cannot melt; at or below the waterline it stays what it was.
+ */
 export function hardenedType(type, y, tideHeight) {
   return y > tideHeight ? SUNSTONE : type;
 }

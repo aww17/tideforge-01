@@ -1,6 +1,6 @@
-// A small static server for game/ (Node 22, standard library only): `node serve.ts` serves the game
-// on http://localhost:8080 so it can be played in a desktop browser with no build step. It only
-// understands GET, refuses anything outside game/, and sends the handful of MIME types a browser
+// A static server for game/, using nothing but Node 22's standard library. `node serve.ts` puts the
+// game on http://localhost:8080 so it can be played in a desktop browser with no build step. It
+// answers GET and HEAD only, refuses to leave game/, and knows the handful of MIME types a browser
 // game needs.
 
 import { createReadStream, statSync } from 'node:fs';
@@ -9,10 +9,13 @@ import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const gameRoot = resolve(fileURLToPath(new URL('./game', import.meta.url)));
-const args = process.argv.slice(2);
-const portFlag = args.indexOf('--port');
-const wanted = portFlag === -1 ? 8080 : Number(args[portFlag + 1]);
-const port = Number.isInteger(wanted) && wanted > 0 && wanted < 65536 ? wanted : 8080;
+
+const argv = process.argv.slice(2);
+const portIndex = argv.indexOf('--port');
+const requestedPort = portIndex === -1 ? 8080 : Number(argv[portIndex + 1]);
+const port = Number.isInteger(requestedPort) && requestedPort > 0 && requestedPort < 65536
+  ? requestedPort
+  : 8080;
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -35,6 +38,7 @@ createServer((request, response) => {
     response.writeHead(405, { allow: 'GET, HEAD' }).end('method not allowed');
     return;
   }
+
   const url = new URL(request.url ?? '/', 'http://localhost');
   let pathname: string;
   try {
@@ -44,6 +48,7 @@ createServer((request, response) => {
     return;
   }
   if (pathname.endsWith('/')) pathname += 'index.html';
+
   const file = resolve(join(gameRoot, normalize(pathname)));
   if (file !== gameRoot && !file.startsWith(gameRoot + sep)) {
     response.writeHead(403).end('outside game/');

@@ -1,9 +1,17 @@
-// The rules of a run: aim, break, place, collect, climb, and the moment the tide wins. One game
-// object owns the world, the walker, the tide and the numbers the HUD shows, so a screenshot scene
-// can put it in any state without a second copy of the logic.
+// A run of Tideforge, start to finish. This module owns the walker, the tide, the inventory and the
+// numbers the HUD reads, and it is the only place that decides when a run is won or lost. The
+// screenshot scenes drive this same object, so a still is always a state the game can actually be in.
 
-import { AIR, BLOCK_TYPES, PLACEABLE, SUNSHARD, SUNSTONE, hardenedType } from './blocks.js';
-import { canOccupy, createPlayer, eyePosition, lookDirection, pickVoxel, respawn, stepPlayer } from './player.js';
+import { AIR, BLOCK_TYPES, PLACEABLE, SUNSHARD, hardenedType } from './blocks.js';
+import {
+  canOccupy,
+  createPlayer,
+  eyePosition,
+  lookDirection,
+  pickVoxel,
+  respawn,
+  stepPlayer,
+} from './player.js';
 import { TIDE_INTERVAL, createTide } from './tide.js';
 
 export const MODE_TITLE = 'title';
@@ -11,6 +19,7 @@ export const MODE_PLAY = 'play';
 export const MODE_WON = 'won';
 export const MODE_LOST = 'lost';
 
+/** What a fresh run starts with, keyed by block id. Sunstone is earned, never given. */
 const STARTING_BLOCKS = {
   1: 30,
   2: 24,
@@ -19,6 +28,8 @@ const STARTING_BLOCKS = {
   6: 10,
   7: 0,
 };
+
+const SHARDS_TO_WIN = 6;
 
 export function createGame({ world, render, audio, hud }) {
   const player = createPlayer(world.spawn);
@@ -41,6 +52,7 @@ export function createGame({ world, render, audio, hud }) {
     endReason: '',
   };
 
+  /** How long the island can survive in total: one tide per layer up to its peak. */
   const islandLifetime = () => (world.peak + 1) * TIDE_INTERVAL;
 
   function refreshNumbers() {
@@ -86,18 +98,21 @@ export function createGame({ world, render, audio, hud }) {
     hud.showGame(mode);
     hud.showEnd(run);
     if (mode === MODE_WON) audio.winFanfare();
+    else audio.loseDescent();
   }
 
   function breakBlock(hit) {
     const type = world.get(hit.x, hit.y, hit.z);
     if (type === AIR) return;
+
     world.set(hit.x, hit.y, hit.z, AIR);
     render.markDirty();
     const def = BLOCK_TYPES[type];
     render.spawnDebris(hit.x, hit.y, hit.z, def.side, 7, 3.4, 0.55);
     audio.breakPop();
+
     if (type === SUNSHARD) {
-      run.shards = Math.min(6, run.shards + 1);
+      run.shards = Math.min(SHARDS_TO_WIN, run.shards + 1);
       audio.shardChime();
     } else if (inventory[type] !== undefined) {
       inventory[type] = Math.min(999, inventory[type] + 1);
@@ -107,11 +122,13 @@ export function createGame({ world, render, audio, hud }) {
   function placeBlock(hit) {
     const type = PLACEABLE[slot];
     if (!type || (inventory[type] ?? 0) <= 0) return;
+
     const x = hit.x + hit.nx;
     const y = hit.y + hit.ny;
     const z = hit.z + hit.nz;
     if (y < 0 || y >= 48) return;
     if (!canOccupy(world, player, x, y, z)) return;
+
     const placed = hardenedType(type, y, tide.state.height);
     world.set(x, y, z, placed);
     inventory[type] -= 1;
@@ -120,12 +137,13 @@ export function createGame({ world, render, audio, hud }) {
     audio.placeThunk();
   }
 
-  /** One frame of play. `controls` is what the input collected since the last frame. */
+  /** One frame of play; `controls` is whatever the input collected since the previous frame. */
   function update(dt, controls) {
     if (run.mode !== MODE_PLAY) {
       refreshNumbers();
       return;
     }
+
     player.yaw -= controls.look.x * 0.0024;
     player.pitch = Math.max(-1.5, Math.min(1.5, player.pitch - controls.look.y * 0.0024));
     if (controls.slot >= 0) slot = controls.slot;
@@ -134,9 +152,8 @@ export function createGame({ world, render, audio, hud }) {
     run.elapsed += dt;
     tide.update(dt);
 
-    const eye = eyePosition(player);
-    const dir = lookDirection(player);
-    target = pickVoxel(world, eye, dir);
+    const direction = lookDirection(player);
+    target = pickVoxel(world, eyePosition(player), direction);
     render.setHighlight(target ? target.x : null, target ? target.y : 0, target ? target.z : 0);
     if (target && controls.break) breakBlock(target);
     if (target && controls.place) placeBlock(target);
@@ -180,6 +197,7 @@ export function createGame({ world, render, audio, hud }) {
     setShards(count) {
       run.shards = count;
     },
+    /** Put the tide (and the clock) at a given layer: for screenshots only. */
     forceTide(height, elapsedSeconds) {
       tide.setHeight(height);
       if (typeof elapsedSeconds === 'number') tide.state.elapsed = elapsedSeconds;

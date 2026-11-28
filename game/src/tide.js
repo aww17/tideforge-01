@@ -1,6 +1,7 @@
-// The luminous tide: it starts at sea level, rises one layer every 45 seconds and dissolves every
-// natural block in the layer it passes. Placed blocks already hardened into Sunstone survive, which
-// is the whole reason to build upward. Five seconds before each rise the scene starts its warning.
+// The tide. It waits at sea level, climbs one layer every TIDE_INTERVAL seconds, and dissolves every
+// natural block in the layer it passes. Sunstone (anything the player placed above the waterline)
+// survives; that difference is the entire reason to build upward. The last five seconds before a
+// rise turn the scene urgent and start the swell sound once.
 
 import { AIR, SUNSTONE } from './blocks.js';
 
@@ -14,8 +15,10 @@ export function createTide(world, render, audio) {
     warning: false,
     swellPlayed: false,
     melted: 0,
+    untilRise: TIDE_INTERVAL,
   };
 
+  /** Clear one horizontal layer, sparing Sunstone. Returns how many blocks dissolved. */
   function meltLayer(layer) {
     const doomed = [];
     world.layer(layer, (x, y, z, type) => {
@@ -24,7 +27,7 @@ export function createTide(world, render, audio) {
     for (let i = 0; i < doomed.length; i += 1) {
       const [x, y, z] = doomed[i];
       world.set(x, y, z, AIR);
-      // A sample of melt ghosts is enough to read as a whole layer turning to light.
+      // One ghost every other block is plenty to read as a whole layer turning to light.
       if (i % 2 === 0) render.spawnMelt(x, y, z);
     }
     state.melted += doomed.length;
@@ -44,24 +47,28 @@ export function createTide(world, render, audio) {
     state.warning = false;
     state.swellPlayed = false;
     state.melted = 0;
+    state.untilRise = TIDE_INTERVAL;
     render.setTideHeight(0, false);
   }
 
-  /** Jump the tide to a given layer: used by the screenshot scenes, never by play. */
+  /** Jump straight to a layer (the staged screenshot scenes use this; play never does). */
   function setHeight(height) {
     state.height = height;
     state.elapsed = height * TIDE_INTERVAL + 12;
     state.warning = false;
     state.swellPlayed = false;
+    state.untilRise = TIDE_INTERVAL - (state.elapsed % TIDE_INTERVAL);
     render.setTideHeight(height, false);
   }
 
   function update(dt) {
     state.elapsed += dt;
+
     const due = Math.floor(state.elapsed / TIDE_INTERVAL);
     while (state.height < due) rise();
 
     const untilRise = TIDE_INTERVAL - (state.elapsed % TIDE_INTERVAL);
+    state.untilRise = untilRise;
     state.warning = untilRise <= TIDE_WARNING;
     if (state.warning && !state.swellPlayed) {
       audio.tideSwell(TIDE_WARNING);
@@ -69,7 +76,6 @@ export function createTide(world, render, audio) {
     } else if (!state.warning) {
       state.swellPlayed = false;
     }
-    state.untilRise = untilRise;
     render.setTideHeight(state.height, state.warning);
   }
 

@@ -1,16 +1,22 @@
-// The walker: first-person movement with a blocky AABB, gravity, jumping and collision against the
-// voxel grid, plus the ray the crosshair casts so breaking and placing land where you aim.
+// The walker: a first-person body that falls under gravity, walks and jumps inside the voxel grid,
+// and casts a ray from the camera so that breaking and placing land on the block under the
+// crosshair. The body is a simple axis-aligned box; collision moves it one axis at a time in small
+// steps so it can never tunnel through a block.
 
 import { AIR } from './blocks.js';
 
 export const PLAYER_HALF = 0.32;
 export const PLAYER_HEIGHT = 1.8;
 export const EYE_HEIGHT = 1.62;
+
 const GRAVITY = 26;
 const JUMP_SPEED = 8.2;
 const WALK_SPEED = 4.8;
-const ACCEL = 14;
-const STEP = 0.2;
+const ACCELERATION = 14;
+const MOVE_STEP = 0.2;
+
+const SPAWN_YAW = Math.PI * 0.15;
+const SPAWN_PITCH = -0.12;
 
 export function createPlayer(spawn) {
   return {
@@ -20,8 +26,8 @@ export function createPlayer(spawn) {
     vx: 0,
     vy: 0,
     vz: 0,
-    yaw: Math.PI * 0.15,
-    pitch: -0.12,
+    yaw: SPAWN_YAW,
+    pitch: SPAWN_PITCH,
     onGround: false,
   };
 }
@@ -33,12 +39,13 @@ export function respawn(player, spawn) {
   player.vx = 0;
   player.vy = 0;
   player.vz = 0;
-  player.yaw = Math.PI * 0.15;
-  player.pitch = -0.12;
+  player.yaw = SPAWN_YAW;
+  player.pitch = SPAWN_PITCH;
   player.onGround = false;
 }
 
-function boxHits(world, x, y, z) {
+/** Whether the player's box, placed at (x, y, z), overlaps any solid cell. */
+function boxOverlaps(world, x, y, z) {
   const minX = Math.floor(x - PLAYER_HALF);
   const maxX = Math.floor(x + PLAYER_HALF);
   const minY = Math.floor(y + 0.001);
@@ -55,22 +62,26 @@ function boxHits(world, x, y, z) {
   return false;
 }
 
-/** True where a block may be placed: no block there and no room taken by the walker. */
+/** True when a block may be placed at (x, y, z): the cell is empty and the player is not in it. */
 export function canOccupy(world, player, x, y, z) {
   if (world.get(x, y, z) !== AIR) return false;
-  const overlapsX = x + 1 > player.x - PLAYER_HALF && x < player.x + PLAYER_HALF;
-  const overlapsZ = z + 1 > player.z - PLAYER_HALF && z < player.z + PLAYER_HALF;
-  const overlapsY = y + 1 > player.y && y < player.y + PLAYER_HEIGHT;
-  return !(overlapsX && overlapsY && overlapsZ);
+  const hitsX = x + 1 > player.x - PLAYER_HALF && x < player.x + PLAYER_HALF;
+  const hitsY = y + 1 > player.y && y < player.y + PLAYER_HEIGHT;
+  const hitsZ = z + 1 > player.z - PLAYER_HALF && z < player.z + PLAYER_HALF;
+  return !(hitsX && hitsY && hitsZ);
 }
 
-function moveAxis(world, player, axis, amount) {
-  let remaining = amount;
-  while (Math.abs(remaining) > 1e-6) {
-    const step = Math.max(-STEP, Math.min(STEP, remaining));
-    remaining -= step;
+/**
+ * Move along one axis and stop at the first solid cell. The caller is responsible for the order of
+ * axes, which makes vertical landing unstick the walker before it slides along walls.
+ */
+function slideAxis(world, player, axis, amount) {
+  let left = amount;
+  while (Math.abs(left) > 1e-6) {
+    const step = Math.max(-MOVE_STEP, Math.min(MOVE_STEP, left));
+    left -= step;
     player[axis] += step;
-    if (!boxHits(world, player.x, player.y, player.z)) continue;
+    if (!boxOverlaps(world, player.x, player.y, player.z)) continue;
 
     if (axis === 'x') {
       const edge = step > 0
@@ -97,8 +108,8 @@ function moveAxis(world, player, axis, amount) {
 }
 
 /**
- * Advance the walker one frame. `move` is {forward, strafe} in -1..1, `jump` a held key.
- * Returns nothing; the caller reads player.x/y/z and player.onGround.
+ * One frame of walking. `move` is {forward, strafe} each in -1..1, `jump` whether the key is held.
+ * The player object is updated in place.
  */
 export function stepPlayer(world, player, dt, move, jump) {
   const sin = Math.sin(player.yaw);
@@ -110,11 +121,10 @@ export function stepPlayer(world, player, dt, move, jump) {
     wishX /= length;
     wishZ /= length;
   }
-  const targetX = wishX * WALK_SPEED;
-  const targetZ = wishZ * WALK_SPEED;
-  const blend = Math.min(1, ACCEL * dt);
-  player.vx += (targetX - player.vx) * blend;
-  player.vz += (targetZ - player.vz) * blend;
+
+  const blend = Math.min(1, ACCELERATION * dt);
+  player.vx += (wishX * WALK_SPEED - player.vx) * blend;
+  player.vz += (wishZ * WALK_SPEED - player.vz) * blend;
 
   player.vy -= GRAVITY * dt;
   if (jump && player.onGround) {
@@ -123,18 +133,20 @@ export function stepPlayer(world, player, dt, move, jump) {
   }
 
   player.onGround = false;
-  moveAxis(world, player, 'y', player.vy * dt);
-  moveAxis(world, player, 'x', player.vx * dt);
-  moveAxis(world, player, 'z', player.vz * dt);
+  slideAxis(world, player, 'y', player.vy * dt);
+  slideAxis(world, player, 'x', player.vx * dt);
+  slideAxis(world, player, 'z', player.vz * dt);
 
+  // A final floor keeps a falling walker from drifting forever below the sea.
   if (player.y < -12) player.y = -12;
 }
 
-/** Walk forward `distance` along the yaw, ignoring collision: used to frame screenshot scenes. */
+/** The camera's position: the walker's eyes. */
 export function eyePosition(player) {
   return { x: player.x, y: player.y + EYE_HEIGHT, z: player.z };
 }
 
+/** The unit vector the walker is looking along. */
 export function lookDirection(player) {
   const cosPitch = Math.cos(player.pitch);
   return {
@@ -145,40 +157,47 @@ export function lookDirection(player) {
 }
 
 /**
- * Voxel DDA: the first solid cell along a ray, with the face it was entered through.
- * Returns null when the ray reaches `maxDistance` through air.
+ * Voxel DDA: march the ray from `origin` along `direction` and return the first solid cell, with the
+ * normal of the face the ray entered through. Null when the ray crosses `maxDistance` in air.
  */
 export function pickVoxel(world, origin, direction, maxDistance = 6.5) {
   let x = Math.floor(origin.x);
   let y = Math.floor(origin.y);
   let z = Math.floor(origin.z);
+
   const stepX = direction.x > 0 ? 1 : -1;
   const stepY = direction.y > 0 ? 1 : -1;
   const stepZ = direction.z > 0 ? 1 : -1;
   const deltaX = direction.x === 0 ? Infinity : Math.abs(1 / direction.x);
   const deltaY = direction.y === 0 ? Infinity : Math.abs(1 / direction.y);
   const deltaZ = direction.z === 0 ? Infinity : Math.abs(1 / direction.z);
-  let maxX = direction.x === 0 ? Infinity : ((stepX > 0 ? x + 1 - origin.x : origin.x - x) / Math.abs(direction.x));
-  let maxY = direction.y === 0 ? Infinity : ((stepY > 0 ? y + 1 - origin.y : origin.y - y) / Math.abs(direction.y));
-  let maxZ = direction.z === 0 ? Infinity : ((stepZ > 0 ? z + 1 - origin.z : origin.z - z) / Math.abs(direction.z));
+  let nextX = direction.x === 0
+    ? Infinity
+    : (stepX > 0 ? x + 1 - origin.x : origin.x - x) / Math.abs(direction.x);
+  let nextY = direction.y === 0
+    ? Infinity
+    : (stepY > 0 ? y + 1 - origin.y : origin.y - y) / Math.abs(direction.y);
+  let nextZ = direction.z === 0
+    ? Infinity
+    : (stepZ > 0 ? z + 1 - origin.z : origin.z - z) / Math.abs(direction.z);
 
   if (world.get(x, y, z) !== AIR) return { x, y, z, nx: 0, ny: 1, nz: 0 };
 
-  while (maxX < maxDistance || maxY < maxDistance || maxZ < maxDistance) {
-    if (maxX < maxY && maxX < maxZ) {
-      if (maxX > maxDistance) break;
+  while (nextX < maxDistance || nextY < maxDistance || nextZ < maxDistance) {
+    if (nextX < nextY && nextX < nextZ) {
+      if (nextX > maxDistance) break;
       x += stepX;
-      maxX += deltaX;
+      nextX += deltaX;
       if (world.get(x, y, z) !== AIR) return { x, y, z, nx: -stepX, ny: 0, nz: 0 };
-    } else if (maxY < maxZ) {
-      if (maxY > maxDistance) break;
+    } else if (nextY < nextZ) {
+      if (nextY > maxDistance) break;
       y += stepY;
-      maxY += deltaY;
+      nextY += deltaY;
       if (world.get(x, y, z) !== AIR) return { x, y, z, nx: 0, ny: -stepY, nz: 0 };
     } else {
-      if (maxZ > maxDistance) break;
+      if (nextZ > maxDistance) break;
       z += stepZ;
-      maxZ += deltaZ;
+      nextZ += deltaZ;
       if (world.get(x, y, z) !== AIR) return { x, y, z, nx: 0, ny: 0, nz: -stepZ };
     }
   }
