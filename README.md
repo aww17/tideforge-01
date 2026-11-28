@@ -1,3 +1,7 @@
+[![make.fun · make-minecraft-01](https://make.fun/badge/make-minecraft-01.svg)](https://make.fun/bounty/make-minecraft-01?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
+[![make.fun rank](https://make.fun/badge/make-minecraft-01/aww17/tideforge-01/rank.svg)](https://make.fun/bounty/make-minecraft-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
+[![make.fun reward](https://make.fun/badge/make-minecraft-01/aww17/tideforge-01/reward.svg)](https://make.fun/bounty/make-minecraft-01?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
+
 # Tideforge
 
 A floating voxel island over a glowing sea, with a tide that eats it from below.
