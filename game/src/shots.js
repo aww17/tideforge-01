@@ -57,8 +57,8 @@ export function stageShot(name, game) {
     game.showGame(MODE_TITLE);
     const camera = render.camera;
     camera.rotation.order = 'YXZ';
-    camera.position.set(44, 17, 49);
-    camera.lookAt(world.size * 0.5 - 9, 9, world.size * 0.5 + 2);
+    camera.position.set(40, 15, 46);
+    camera.lookAt(world.size * 0.5 - 1, 7, world.size * 0.5 - 3);
     return;
   }
 
@@ -85,16 +85,16 @@ export function stageShot(name, game) {
     const secondGround = groundAt(world, cx + 6, secondZ);
     pillar(world, cx + 6, secondZ, secondGround + 1, secondGround + 2, SUNSTONE);
 
-    // Stand on a scaffold three blocks up and a good way back, so tower and sea share the frame.
-    const px = cx - 6;
-    const pz = cz + 13;
+    // Stand on a scaffold five blocks up and a good way back, so tower and sea share the frame.
+    const px = cx - 8;
+    const pz = cz + 15;
     const pad = groundAt(world, px, pz);
-    pillar(world, px, pz, pad + 1, pad + 3, SUNSTONE);
+    pillar(world, px, pz, pad + 1, pad + 5, SUNSTONE);
     player.x = px + 0.5;
     player.z = pz + 0.5;
-    player.y = pad + 4.02;
+    player.y = pad + 6.02;
     player.yaw = yawTo(px + 0.5, pz + 0.5, cx + 1.5, cz + 0.5);
-    player.pitch = 0.15;
+    player.pitch = 0.06;
 
     game.forceTide(5, 5 * 45 + 12);
     game.setShards(3);
@@ -136,14 +136,15 @@ export function stageShot(name, game) {
     glow.position.set(sx + 0.5, surface - 0.9, sz + 0.5);
     render.scene.add(glow);
 
-    const px = sx + 3.5;
-    const pz = sz + 3.5;
+    const px = sx + 4.2;
+    const pz = sz + 4.2;
     standOn(world, player, px, pz);
-    player.yaw = yawTo(px, pz, sx + 0.4, sz + 0.4);
-    player.pitch = -0.5;
+    player.yaw = yawTo(px, pz, sx + 0.5, sz + 0.5);
+    player.pitch = -0.58;
 
     const tideHeight = Math.max(0, surface - 1);
-    game.forceTide(tideHeight, (tideHeight + 1) * 45 - 4.2);
+    // Eight seconds out: the amber ten-second pulse is lit, but the red five-second warning is not.
+    game.forceTide(tideHeight, (tideHeight + 1) * 45 - 8);
     game.setShards(2);
     render.markDirty();
     aimCamera(render.camera, player);
@@ -164,16 +165,16 @@ export function stageShot(name, game) {
   }
   pillar(world, cx, cz, base + 3, 26, SUNSTONE);
 
-  for (let ox = 1; ox <= 8; ox += 1) {
+  for (let ox = 1; ox <= 12; ox += 1) {
     for (let oz = -1; oz <= 1; oz += 1) put(world, cx + ox, 26, cz + oz, SUNSTONE);
   }
   for (let oz = 1; oz <= 2; oz += 1) put(world, cx + 4, 27, cz + oz, MEADOW);
 
-  player.x = cx + 8.5;
+  player.x = cx + 12.5;
   player.z = cz + 0.5;
   player.y = 27.02;
   player.yaw = yawTo(player.x, player.z, cx + 0.5, cz + 0.5);
-  player.pitch = 0.2;
+  player.pitch = -0.02;
 
   game.forceTide(4, 4 * 45 + 20);
   game.setShards(6);

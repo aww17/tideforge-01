@@ -47,6 +47,7 @@ export function createGame({ world, render, audio, hud }) {
     tideHeight: 0,
     untilRise: TIDE_INTERVAL,
     warning: false,
+    notice: false,
     timeLeft: 0,
     score: 0,
     endReason: '',
@@ -59,6 +60,7 @@ export function createGame({ world, render, audio, hud }) {
     run.tideHeight = tide.state.height;
     run.untilRise = tide.state.untilRise ?? TIDE_INTERVAL;
     run.warning = tide.state.warning;
+    run.notice = tide.state.notice;
     run.height = player.y;
     run.heightReached = Math.max(run.heightReached, player.y);
     run.timeLeft = Math.max(0, islandLifetime() - run.elapsed);
@@ -204,6 +206,7 @@ export function createGame({ world, render, audio, hud }) {
       run.elapsed = tide.state.elapsed;
       const untilRise = TIDE_INTERVAL - (run.elapsed % TIDE_INTERVAL);
       tide.state.untilRise = untilRise;
+      tide.state.notice = untilRise <= 10;
       tide.state.warning = untilRise <= 5;
       render.setTideHeight(height, tide.state.warning);
       refreshNumbers();

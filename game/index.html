@@ -65,6 +65,14 @@
   #tide-level {
     font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--teal);
   }
+  #tide.soon {
+    border-color: rgba(255, 196, 96, 0.8);
+    animation: tide-soon 1s ease-in-out infinite;
+  }
+  @keyframes tide-soon {
+    0%, 100% { box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28), 0 0 0 1px rgba(255, 196, 96, 0.15); }
+    50% { box-shadow: 0 10px 34px rgba(255, 172, 60, 0.34), 0 0 0 3px rgba(255, 196, 96, 0.4); }
+  }
   #tide.urgent {
     border-color: rgba(255, 120, 70, 0.85);
     box-shadow: 0 0 0 2px rgba(255, 120, 70, 0.35), 0 10px 40px rgba(255, 90, 40, 0.35);

@@ -1,11 +1,12 @@
 // The tide. It waits at sea level, climbs one layer every TIDE_INTERVAL seconds, and dissolves every
 // natural block in the layer it passes. Sunstone (anything the player placed above the waterline)
-// survives; that difference is the entire reason to build upward. The last five seconds before a
-// rise turn the scene urgent and start the swell sound once.
+// survives; that difference is the entire reason to build upward. Ten seconds before a rise the HUD
+// starts to pulse; the last five seconds turn the scene urgent and start the swell sound once.
 
 import { AIR, SUNSTONE } from './blocks.js';
 
 export const TIDE_INTERVAL = 45;
+export const TIDE_NOTICE = 10;
 export const TIDE_WARNING = 5;
 
 export function createTide(world, render, audio) {
@@ -13,6 +14,7 @@ export function createTide(world, render, audio) {
     height: 0,
     elapsed: 0,
     warning: false,
+    notice: false,
     swellPlayed: false,
     melted: 0,
     untilRise: TIDE_INTERVAL,
@@ -45,6 +47,7 @@ export function createTide(world, render, audio) {
     state.height = 0;
     state.elapsed = 0;
     state.warning = false;
+    state.notice = false;
     state.swellPlayed = false;
     state.melted = 0;
     state.untilRise = TIDE_INTERVAL;
@@ -56,6 +59,7 @@ export function createTide(world, render, audio) {
     state.height = height;
     state.elapsed = height * TIDE_INTERVAL + 12;
     state.warning = false;
+    state.notice = false;
     state.swellPlayed = false;
     state.untilRise = TIDE_INTERVAL - (state.elapsed % TIDE_INTERVAL);
     render.setTideHeight(height, false);
@@ -69,6 +73,7 @@ export function createTide(world, render, audio) {
 
     const untilRise = TIDE_INTERVAL - (state.elapsed % TIDE_INTERVAL);
     state.untilRise = untilRise;
+    state.notice = untilRise <= TIDE_NOTICE;
     state.warning = untilRise <= TIDE_WARNING;
     if (state.warning && !state.swellPlayed) {
       audio.tideSwell(TIDE_WARNING);
@@ -90,6 +95,9 @@ export function createTide(world, render, audio) {
     },
     get warning() {
       return state.warning;
+    },
+    get notice() {
+      return state.notice;
     },
   };
 }

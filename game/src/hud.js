@@ -47,6 +47,7 @@ export function createHud() {
 
   let shownSlot = -1;
   let shownWarning = null;
+  let shownNotice = null;
 
   function paint(state) {
     const { run, inventory, slot } = state;
@@ -56,7 +57,14 @@ export function createHud() {
 
     el.clock.textContent = String(Math.max(0, Math.ceil(run.untilRise))).padStart(2, '0');
     el.level.textContent = `waterline +${run.tideHeight}`;
+    // The ten-second pulse yields to the red urgent warning in the last five seconds.
+    el.tide.classList.toggle('soon', run.notice && !run.warning);
     el.tide.classList.toggle('urgent', run.warning);
+
+    if (run.notice !== shownNotice) {
+      el.tide.dataset.notice = run.notice ? 'on' : 'off';
+      shownNotice = run.notice;
+    }
 
     if (run.warning !== shownWarning) {
       el.warning.classList.toggle('on', run.warning);
@@ -80,7 +88,10 @@ export function createHud() {
     el.hud.classList.toggle('hidden', !playing);
     el.title.classList.toggle('hidden', mode !== 'title');
     el.end.classList.toggle('hidden', mode !== 'won' && mode !== 'lost');
-    if (!playing) el.warning.classList.remove('on');
+    if (!playing) {
+      el.warning.classList.remove('on');
+      el.tide.classList.remove('soon');
+    }
   }
 
   function showEnd(run) {

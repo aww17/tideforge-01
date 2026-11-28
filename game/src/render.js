@@ -141,6 +141,20 @@ export function createRender(canvas, world) {
   crystal.scale.y = 1.45;
   beacon.add(crystal);
 
+  // A faint additive shell breathes around the crystal, so the Beacon reads as alive from far away.
+  const halo = new THREE.Mesh(
+    new THREE.SphereGeometry(1.55, 20, 14),
+    new THREE.MeshBasicMaterial({
+      color: 0xffc86a,
+      transparent: true,
+      opacity: 0.08,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.BackSide,
+    }),
+  );
+  beacon.add(halo);
+
   const ringMaterial = new THREE.MeshBasicMaterial({ color: 0xffcf72, transparent: true, opacity: 0.5 });
   const ringA = new THREE.Mesh(new THREE.TorusGeometry(1.65, 0.05, 6, 48), ringMaterial);
   const ringB = new THREE.Mesh(new THREE.TorusGeometry(2.05, 0.035, 6, 48), ringMaterial.clone());
@@ -377,6 +391,9 @@ export function createRender(canvas, world) {
     ringA.rotation.set(elapsed * 0.6, elapsed * 0.4, 0);
     ringB.rotation.set(Math.PI / 2.5, elapsed * -0.5, elapsed * 0.3);
     beaconLight.intensity = 2.0 + Math.sin(elapsed * 2.4) * 0.5;
+    const haloPulse = Math.sin(elapsed * 1.7);
+    halo.scale.setScalar(1 + haloPulse * 0.05);
+    halo.material.opacity = 0.07 + haloPulse * 0.025;
 
     renderer.render(scene, camera);
   }
