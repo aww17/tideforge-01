@@ -5,7 +5,9 @@
 // Two of them behave differently from the rest:
 //   Sunstone  the only block the tide cannot take. Any block you place above the waterline
 //             hardens into it, and the forge makes more out of Cragstone and Loam.
-//   Sunshard  a run's objective, never a building material. Six of them light the Beacon.
+//   Sunshard  a run's objective, never a building material. A stage wants a full set of them.
+//
+// It also owns the stage table below: the one place that says how much harder each stage is.
 
 export const AIR = 0;
 export const MEADOW = 1;
@@ -36,11 +38,38 @@ export const BLOCK_TYPES = [
  */
 export const PLACEABLE = [MEADOW, LOAM, CRAGSTONE, CLOUDWOOD, LEAFPUFF, SUNSTONE];
 
-/** Sunshards a run must carry to the Beacon. */
+/** Stage 1's numbers. From stage 2 on, `stagePlan` is the source of truth. */
 export const SHARD_GOAL = 6;
 
 /** Sunshards buried in the island at the start of a run. Spares, so a loss of a few is survivable. */
 export const SHARD_COUNT = 10;
+
+/**
+ * The difficulty ladder. Winning a stage does not end the run: it starts the next one, and this
+ * table is what makes the next one harder. Each stage is a fresh island, so every number here is
+ * per stage:
+ *
+ *   stage        1     2     3     4     5     ...
+ *   tide (s)    45    35    28    25    22  (-3 each, never below 15)
+ *   shards       6     7     8     9    10  (+1 each)
+ *   charm (s)   20    15    12    11    10  (-1 each, never below 8)
+ *   buried      10    11    12    13    14  (+1 each)
+ *
+ * Keeping it in one pure function means the HUD, the tide, the world and the checks all read the
+ * same numbers, so no stage can drift out of step with its own rules.
+ */
+export function stagePlan(stage = 1) {
+  const level = Math.max(1, Math.floor(stage));
+  const base = Math.min(level, 3);
+  const extra = Math.max(0, level - 3);
+  return {
+    stage: level,
+    interval: base === 1 ? 45 : base === 2 ? 35 : Math.max(15, 28 - 3 * extra),
+    shardGoal: base === 1 ? 6 : base === 2 ? 7 : 8 + extra,
+    charmSeconds: base === 1 ? 20 : base === 2 ? 15 : Math.max(8, 12 - extra),
+    shardCount: base === 1 ? 10 : base === 2 ? 11 : 12 + extra,
+  };
+}
 
 /**
  * The forge. Each recipe costs blocks you mined and hands back either a tide-proof block or a Tide
@@ -59,6 +88,7 @@ export const RECIPES = [
     id: 'charm',
     key: 'X',
     name: 'Tide Charm',
+    // The HUD rewrites the seconds for the current stage; this is stage 1's wording.
     blurb: 'holds the tide 20 s',
     cost: [[LOAM, 4], [CLOUDWOOD, 2]],
     gives: { charm: 1 },
@@ -84,6 +114,22 @@ export function tideProof(type) {
  */
 export function hardenedType(type, y, tideHeight) {
   return y > tideHeight ? SUNSTONE : type;
+}
+
+/**
+ * The hot/warm/cold band for a shard distance. Kept beside the stage table so the HUD's wording and
+ * the game's hint pulse cannot disagree about what "close" means, and so no caller is tempted to
+ * turn a distance into a direction.
+ */
+export function hintBand(blocks) {
+  if (blocks <= 6) return 'hot';
+  if (blocks <= 16) return 'warm';
+  return 'cold';
+}
+
+/** One line describing a stage's rules, for the HUD and the hand-over card. */
+export function stageRules(plan) {
+  return `${plan.interval} s tide \u00b7 ${plan.shardGoal} Sunshards \u00b7 ${plan.charmSeconds} s charm`;
 }
 
 /** Whether the inventory holds everything a recipe asks for. */

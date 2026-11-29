@@ -1,7 +1,8 @@
 // The heads-up display. It is plain DOM layered over the canvas, so text stays sharp at any window
-// size: the Sunshard objective with the shards that are about to drown, the big tide clock, the
-// height readout, the hotbar with the forged Tide Charm beside it, the forge panel, toasts, and the
-// title and end-of-run screens. Nothing here decides a rule; it only paints what the game reports.
+// size: the stage line, the Sunshard objective with the shards that are about to drown, the big tide
+// clock, the next-layer preview, the distance-only shard hint, the height readout, the hotbar with the
+// forged Tide Charm beside it, the forge panel, toasts, and the title, stage-clear and end screens.
+// Nothing here decides a rule; it only paints what the game reports.
 
 import {
   BLOCK_TYPES,
@@ -11,16 +12,22 @@ import {
   SHARD_GOAL,
   canAfford,
   costLabel,
+  stageRules,
 } from './blocks.js';
 
 const hex = (value) => `#${value.toString(16).padStart(6, '0')}`;
+/** How long one proximity pulse stays on the HUD; the game pulses one every ten seconds. */
+const HINT_LINGER = 5;
 
 export function createHud() {
   const el = {
     hud: document.getElementById('hud'),
+    stageNumber: document.getElementById('stage-number'),
     shards: document.getElementById('shards'),
     goalLine: document.getElementById('goal-line'),
     risk: document.getElementById('risk'),
+    shardHint: document.getElementById('shard-hint'),
+    nextLayer: document.getElementById('next-layer'),
     height: document.getElementById('height'),
     label: document.getElementById('tide-label'),
     clock: document.getElementById('tide-clock'),
@@ -32,9 +39,18 @@ export function createHud() {
     underwater: document.getElementById('underwater'),
     warning: document.getElementById('warning'),
     title: document.getElementById('title'),
+    clear: document.getElementById('clear'),
+    clearTitle: document.getElementById('clear-title'),
+    clearReason: document.getElementById('clear-reason'),
+    clearShards: document.getElementById('clear-shards'),
+    clearTide: document.getElementById('clear-tide'),
+    clearGoal: document.getElementById('clear-goal'),
+    clearScore: document.getElementById('clear-score'),
+    next: document.getElementById('next'),
     end: document.getElementById('end'),
     endTitle: document.getElementById('end-title'),
     endReason: document.getElementById('end-reason'),
+    endStage: document.getElementById('end-stage'),
     endShards: document.getElementById('end-shards'),
     endHeight: document.getElementById('end-height'),
     endTime: document.getElementById('end-time'),
@@ -42,12 +58,22 @@ export function createHud() {
     mute: document.getElementById('mute-note'),
   };
 
-  // Six pips under the shard count: the objective at a glance, one per Sunshard still to carry.
+  // Pips under the shard count: the objective at a glance, one per Sunshard still to carry. The
+  // count grows with the stage, so the row is rebuilt whenever the goal changes rather than fixed at
+  // stage 1's six.
   const pips = document.createElement('div');
   pips.className = 'pips';
-  for (let i = 0; i < SHARD_GOAL; i += 1) pips.appendChild(document.createElement('i'));
   el.shards.after(pips);
-  const pipNodes = Array.from(pips.children);
+  let pipGoal = 0;
+  let pipNodes = [];
+  function syncPips(goal) {
+    if (goal === pipGoal) return;
+    pipGoal = goal;
+    while (pips.children.length > goal) pips.removeChild(pips.lastElementChild);
+    while (pips.children.length < goal) pips.appendChild(document.createElement('i'));
+    pipNodes = Array.from(pips.children);
+  }
+  syncPips(SHARD_GOAL);
 
   // The six block slots; paint only ever updates their text and classes.
   const slots = PLACEABLE.map((type, index) => {
@@ -94,6 +120,7 @@ export function createHud() {
   let toastUntil = 0;
   let toastText = '';
   let toastTone = '';
+  let shownCharmSeconds = -1;
 
   function toast(text, tone = 'info') {
     toastText = text;
@@ -103,19 +130,30 @@ export function createHud() {
     el.toast.className = `on ${tone}`;
   }
 
+  /** Drop whatever toast is showing, e.g. before a staged still is captured. */
+  function clearToast() {
+    toastText = '';
+    toastTone = '';
+    toastUntil = 0;
+    el.toast.className = '';
+    el.toast.textContent = '';
+  }
+
   function paint(state) {
     const { run, inventory, slot } = state;
 
+    // The stage is on the HUD always, next to the clock it belongs to.
+    el.stageNumber.textContent = String(run.stage);
+    syncPips(run.shardGoal);
     el.shards.textContent = `${run.shards} / ${run.shardGoal}`;
     for (let i = 0; i < pipNodes.length; i += 1) pipNodes[i].classList.toggle('on', i < run.shards);
-    if (run.shards >= run.shardGoal) {
-      if (el.goalLine.dataset.lit !== 'yes') {
-        el.goalLine.dataset.lit = 'yes';
-        el.goalLine.innerHTML = '<b>Beacon lit.</b> Climb to the crystal at +30 and touch it.';
-      }
-    } else if (el.goalLine.dataset.lit === 'yes') {
-      el.goalLine.dataset.lit = 'no';
-      el.goalLine.innerHTML = 'Dig <b>6 Sunshards</b> out of the low rock, then climb and touch the Beacon.';
+    const lit = run.shards >= run.shardGoal;
+    const goalKey = `${lit ? 'lit' : 'dig'}:${run.shardGoal}`;
+    if (el.goalLine.dataset.key !== goalKey) {
+      el.goalLine.dataset.key = goalKey;
+      el.goalLine.innerHTML = lit
+        ? `<b>Beacon lit.</b> Climb to the crystal at +30 and clear stage ${run.stage}.`
+        : `Dig <b>${run.shardGoal} Sunshards</b> out of the low rock, then climb and touch the Beacon.`;
     }
 
     if (run.atRisk !== shownRisk) {
@@ -127,6 +165,22 @@ export function createHud() {
     }
 
     el.height.textContent = `${Math.max(0, Math.round(run.height))} m`;
+
+    // The proximity pulse: distance and a hot/warm/cold band, never a bearing.
+    const hintOn = !!run.hintText && run.hintAge <= HINT_LINGER;
+    el.shardHint.classList.toggle('on', hintOn);
+    if (hintOn) {
+      el.shardHint.textContent = run.hintBand
+        ? `${run.hintText} \u00b7 ${run.hintBand}`
+        : run.hintText;
+    }
+
+    // The next layer preview: what the clock is about to take, and whether a shard sleeps in it.
+    const nextShards = run.nextLayerShards;
+    el.nextLayer.textContent = nextShards > 0
+      ? `next layer +${run.nextLayer} \u00b7 ${nextShards} shard${nextShards > 1 ? 's' : ''}`
+      : `next layer +${run.nextLayer}`;
+    el.nextLayer.classList.toggle('risk', nextShards > 0);
 
     const held = run.tideHeld > 0;
     el.label.textContent = held ? `Tide held ${Math.ceil(run.tideHeld)}s` : 'Tide rises in';
@@ -165,10 +219,21 @@ export function createHud() {
     charmCount.textContent = String(run.charms);
     charmSlot.classList.toggle('empty', run.charms <= 0);
     charmSlot.classList.toggle('ready', run.charms > 0);
-    charmSlot.title = `Hold the tide for ${CHARM_SECONDS} seconds`;
+    charmSlot.title = `Hold the tide for ${run.charmSeconds ?? CHARM_SECONDS} seconds`;
 
     for (let i = 0; i < RECIPES.length; i += 1) {
       recipeRows[i].classList.toggle('ready', canAfford(RECIPES[i], inventory));
+    }
+
+    // The charm gets shorter as stages get tighter, so its recipe row says the current number.
+    if (shownCharmSeconds !== run.charmSeconds) {
+      shownCharmSeconds = run.charmSeconds;
+      const charmRow = recipeRows.find((row) => row.dataset.id === 'charm');
+      const charmRecipe = RECIPES.find((recipe) => recipe.id === 'charm');
+      if (charmRow && charmRecipe) {
+        charmRow.querySelector('.cost').textContent =
+          `${costLabel(charmRecipe)} \u2014 holds the tide ${run.charmSeconds} s`;
+      }
     }
 
     if (toastText && performance.now() > toastUntil) {
@@ -182,6 +247,7 @@ export function createHud() {
     const playing = mode === 'play';
     el.hud.classList.toggle('hidden', !playing);
     el.title.classList.toggle('hidden', mode !== 'title');
+    el.clear.classList.toggle('hidden', mode !== 'clear');
     el.end.classList.toggle('hidden', mode !== 'won' && mode !== 'lost');
     if (!playing) {
       el.warning.classList.remove('on');
@@ -192,6 +258,18 @@ export function createHud() {
     }
   }
 
+  /** The stage-clear card: what was just done, and what the next stage will ask for. */
+  function showClear(run, nextPlan) {
+    el.clearTitle.textContent = `Stage ${run.stage} cleared`;
+    el.clearReason.textContent = `${run.endReason} The run continues: stage ${nextPlan.stage} is a new island
+      with ${stageRules(nextPlan)}.`.replace(/\s+/g, ' ');
+    el.clearShards.textContent = `${run.shards} / ${run.shardGoal}`;
+    el.clearTide.textContent = `${nextPlan.interval} s`;
+    el.clearGoal.textContent = String(nextPlan.shardGoal);
+    el.clearScore.textContent = String(run.score);
+    if (el.next) el.next.textContent = `On to Stage ${nextPlan.stage}`;
+  }
+
   function showEnd(run) {
     const won = run.mode === 'won';
     el.endTitle.textContent = won ? 'Beacon lit' : 'Tide took you';
@@ -199,6 +277,7 @@ export function createHud() {
     el.endReason.textContent = won
       ? `${run.endReason} ${run.shards} shards carried, ${Math.round(run.heightReached)} m climbed.`
       : run.endReason;
+    el.endStage.textContent = String(run.stage);
     el.endShards.textContent = `${run.shards} / ${run.shardGoal}`;
     el.endHeight.textContent = `${Math.round(run.heightReached)} m`;
     el.endTime.textContent = `${Math.floor(run.elapsed)} s`;
@@ -214,5 +293,7 @@ export function createHud() {
     el.underwater.classList.toggle('on', !!under);
   }
 
-  return { paint, showGame, showEnd, setMuted, setUnderwater, toast, elements: el };
+  return {
+    paint, showGame, showClear, showEnd, setMuted, setUnderwater, toast, clearToast, elements: el,
+  };
 }

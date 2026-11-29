@@ -4,12 +4,20 @@
 //
 // The palette is deliberately two-sided: warm bell and brass tones for the forge, the shards and the
 // Beacon, low filtered noise for the sea and the tide. A run's whole story is audible.
+//
+// Under all of it sits an adaptive bed: two detuned oscillators and a filter that follow the stage and
+// the clock. It starts quiet, sinks a little with every stage, and pushes forward in the last ten
+// seconds before a rise — then drops to a hush while a Tide Charm holds the sea.
 
 export function createAudio() {
   let context = null;
   let master = null;
   let noiseBuffer = null;
   let muted = false;
+  // The adaptive bed, built on the first mood call and then retuned in place.
+  let pad = null;
+  let mood = { stage: 1, urgency: 0, held: false };
+  let moodKey = '';
 
   function ensure() {
     if (!context) {
@@ -86,12 +94,86 @@ export function createAudio() {
     source.stop(now + duration + 0.02);
   }
 
+  /** Build the ambient bed once: a low root, a fifth and a soft filter, faded in. */
+  function ensurePad() {
+    if (pad) return pad;
+    const ctx = ensure();
+    if (!ctx) return null;
+    const gain = ctx.createGain();
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 340;
+    gain.gain.value = 0.0001;
+    gain.connect(filter).connect(master);
+    const oscillators = [1, 1.5, 2].map((ratio, index) => {
+      const oscillator = ctx.createOscillator();
+      oscillator.type = index === 0 ? 'sine' : 'triangle';
+      oscillator.frequency.value = 55 * ratio;
+      oscillator.detune.value = index * 5 - 5;
+      oscillator.connect(gain);
+      oscillator.start();
+      return { oscillator, ratio };
+    });
+    const now = ctx.currentTime;
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.045, now + 3);
+    pad = { gain, filter, oscillators };
+    return pad;
+  }
+
+  /**
+   * Retune the bed to a stage/clock mood. Called every frame by the game; the work happens only when
+   * the mood actually changes, so it costs nothing while nothing is happening.
+   */
+  function setMood(next) {
+    const wanted = {
+      stage: Math.max(1, Math.round(next.stage ?? 1)),
+      urgency: Math.max(0, Math.min(2, Math.round(next.urgency ?? 0))),
+      held: !!next.held,
+    };
+    const key = `${wanted.stage}:${wanted.urgency}:${wanted.held ? 1 : 0}`;
+    mood = wanted;
+    if (key === moodKey) return;
+    moodKey = key;
+    const built = ensurePad();
+    const ctx = context;
+    if (!built || !ctx) return;
+    const now = ctx.currentTime;
+    // A later stage sits a little lower; urgency opens the filter and lifts the bed.
+    const root = Math.max(38, 55 / Math.pow(1.045, wanted.stage - 1));
+    for (const voice of built.oscillators) voice.oscillator.frequency.setTargetAtTime(root * voice.ratio, now, 0.6);
+    const level = wanted.held ? 0.02 : 0.04 + wanted.urgency * 0.022;
+    built.gain.gain.setTargetAtTime(level, now, wanted.held ? 0.35 : 0.9);
+    built.filter.frequency.setTargetAtTime(300 + wanted.urgency * 320, now, 0.7);
+  }
+
   return {
     unlock() {
       ensure();
     },
+    /** A new stage begins: retune the bed and ring one low, warm note. */
+    setStage(stage) {
+      mood = { stage: Math.max(1, Math.round(stage)), urgency: 0, held: false };
+      moodKey = '';
+      setMood(mood);
+      tone(110, 1.4, { type: 'triangle', gain: 0.14, slideTo: 98 });
+      tone(220, 1.1, { type: 'sine', gain: 0.07, delay: 0.12 });
+    },
+    setMood,
+    /** The stage-clear flourish: a rising fourth and a bell over it, brighter than a shard chime. */
+    stageClear() {
+      [392, 523.25, 659.25, 1046.5].forEach((frequency, index) => {
+        tone(frequency, 0.9, { type: 'triangle', gain: 0.2, delay: index * 0.12 });
+      });
+      tone(2093, 1.3, { type: 'sine', gain: 0.09, delay: 0.5 });
+      noise(0.9, 1400, 0.14, 'highpass', 0.1);
+    },
     get muted() {
       return muted;
+    },
+    /** What the adaptive bed is currently tuned to, for the console and the checks. */
+    get mood() {
+      return { ...mood };
     },
     toggleMute() {
       muted = !muted;

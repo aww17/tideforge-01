@@ -1,16 +1,16 @@
 // The four deterministic stills behind ?shot=title|dig|tide|win&seed=7. Each scene starts from the
-// real seeded island, applies real state (layers genuinely drowned, blocks genuinely placed, the win
-// genuinely triggered) and only then places the camera, so a screenshot is always a frame the game
+// real seeded island, applies real state (layers genuinely drowned, blocks genuinely placed, the
+// Beacon genuinely lit) and only then places the camera, so a screenshot is always a frame the game
 // itself could produce.
 //
-//   1-tide   the cover: the sea has climbed seven layers, a Sunstone tower and a pillar stand in it
+//   1-tide   the cover: stage 2's darker sea, five layers drowned, a Sunstone tower standing in it
 //   2-title  the title screen over the untouched island
-//   3-dig    the opening move: a pit with Sunshards in its wall and the tide clock counting down
-//   4-win    the Beacon touched with six shards, end screen and score on show
+//   3-dig    the opening move: a pit with Sunshards in it, the stage line, and a proximity pulse
+//   4-win    the Beacon touched with a full set, so the stage-clear card and the carried score show
 //
 // The names here are the query values; shots.json maps them to the four files in screenshots/.
 
-import { CLOUDWOOD, CRAGSTONE, LEAFPUFF, LOAM, MEADOW, SUNSHARD, SUNSTONE } from './blocks.js';
+import { CLOUDWOOD, CRAGSTONE, LEAFPUFF, LOAM, MEADOW, SUNSHARD, SUNSTONE, stagePlan } from './blocks.js';
 import { MODE_TITLE } from './game.js';
 import { EYE_HEIGHT } from './player.js';
 
@@ -81,6 +81,7 @@ export function stageShot(name, game) {
   if (name === 'title') {
     // Title: a three-quarter view of the untouched island, with the Beacon waiting overhead. The
     // island sits right of centre so the card's text has its own half of the frame.
+    game.run.mode = MODE_TITLE;
     game.showGame(MODE_TITLE);
     game.forceTide(0, 6);
     const camera = render.camera;
@@ -92,8 +93,9 @@ export function stageShot(name, game) {
   }
 
   if (name === 'dig') {
-    // The opening: the spawn pit dug out into a quarry, shards glowing in its floor, seven seconds on
-    // the clock. This is the mine half of the loop, with the tower it pays for at the lip.
+    // The opening: stage 1's spawn pit dug out into a quarry, shards glowing in its floor, seven
+    // seconds on the clock. This is the mine half of the loop, with the tower it pays for at the lip
+    // and the ten-second proximity pulse reading out one of the shards in the hole.
     const pit = world.pit;
     const sx = pit.x;
     const sz = pit.z;
@@ -151,9 +153,11 @@ export function stageShot(name, game) {
     player.pitch = -0.66;
 
     const tideHeight = Math.max(0, surface - 6);
+    const plan = stagePlan(1);
     // Seven seconds out: the amber ten-second pulse is lit, the red five-second warning is not.
-    game.forceTide(tideHeight, (tideHeight + 1) * 45 - 7);
+    game.forceTide(tideHeight, (tideHeight + 1) * plan.interval - 7);
     game.setShards(1);
+    game.hint();
     game.toast('Sunshards in the rock — dig before the tide', 'good');
     render.markDirty();
     aimCamera(render.camera, player);
@@ -162,7 +166,8 @@ export function stageShot(name, game) {
   }
 
   if (name === 'win') {
-    // Beacon: touch it with six shards, on a Sunstone bridge above the risen sea.
+    // Stage clear: touch the Beacon with a full set on a Sunstone bridge, and the game hands over to
+    // the next stage on its own. The card carries the stage, the next stage's numbers and the score.
     meltLayers(game, 5);
     const cx = 18;
     const cz = 18;
@@ -181,12 +186,14 @@ export function stageShot(name, game) {
     player.yaw = yawTo(player.x, player.z, cx + 0.3, cz + 0.5);
     player.pitch = 0.02;
 
-    game.forceTide(5, 5 * 45 + 6);
-    game.setShards(6);
+    const firstStage = stagePlan(1);
+    game.forceTide(5, 5 * firstStage.interval + 6);
+    game.setShards(firstStage.shardGoal);
     game.setCharms(1);
     render.markDirty();
-    // One real frame at the crystal with six shards: this is the win the rules give, end screen and all.
+    // One real frame at the crystal with a full set: the rules clear the stage and show the card.
     game.update(0, IDLE);
+    game.paint();
 
     // Then stand back along the bridge for the still: the lit Beacon sits in the left of the frame,
     // clear of the end card, with the bridge and the sea below it.
@@ -198,10 +205,14 @@ export function stageShot(name, game) {
     return;
   }
 
-  // The cover: the sea has climbed five layers, so the whole lower half of the island is painted
-  // deep water and its rim is gone. A Sunstone tower and a half-built bridge stand above it: the
-  // whole argument of the game in one frame.
+  // The cover: stage 2, a new island and a 35-second beat. The sea has climbed five layers, so the
+  // whole lower half of the island is painted deep water and its rim is gone. A Sunstone tower and a
+  // half-built bridge stand above it: the whole argument of the game in one frame.
+  game.setStage(2);
   meltLayers(game, 5);
+  // The melt hooks fire real drowned-shard toasts; a cover still should not keep a stale one on top
+  // of a shard count it no longer agrees with.
+  game.hud.clearToast();
   const tx = 22;
   const tz = 14;
   const base = groundAt(world, tx, tz) + 1;
@@ -231,9 +242,12 @@ export function stageShot(name, game) {
   player.yaw = yawTo(player.x, player.z, tx - 2, tz - 6);
   player.pitch = 0.0;
 
-  game.forceTide(5, 5 * 45 + 33);
+  const secondStage = stagePlan(2);
+  // Four seconds out on stage 2's 35-second beat: the urgent red clock is lit for the cover.
+  game.forceTide(5, 5 * secondStage.interval + 31);
   game.setShards(4);
   game.setCharms(1);
+  game.hint();
   render.markDirty();
 
   // A three-quarter view close enough that the waterline reads as a hard colour line across the

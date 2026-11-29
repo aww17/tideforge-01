@@ -68,6 +68,22 @@
     color: var(--red); display: none;
   }
   #risk.on { display: block; animation: throb 1s ease-in-out infinite; }
+  #shard-hint {
+    margin: 6px 0 0; font-size: 11px; line-height: 1.4; letter-spacing: 0.05em;
+    color: var(--teal); opacity: 0; transition: opacity 0.25s ease;
+  }
+  #shard-hint.on { opacity: 0.95; }
+
+  #stage-line {
+    font-size: 10.5px; letter-spacing: 0.3em; text-transform: uppercase;
+    color: rgba(255, 212, 150, 0.72); margin-bottom: 2px;
+  }
+  #stage-line b { color: var(--amber); font-weight: 700; }
+  #next-layer {
+    margin-top: 3px; font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase;
+    color: rgba(180, 230, 225, 0.6);
+  }
+  #next-layer.risk { color: var(--red); }
 
   #tide {
     position: absolute; top: 18px; left: 50%; transform: translateX(-50%);
@@ -247,6 +263,7 @@
     text-align: left;
   }
   .keys span { white-space: nowrap; }
+  .keys .wide { grid-column: span 3; white-space: normal; color: rgba(140, 240, 220, 0.8); }
   .keys b {
     display: inline-block; min-width: 20px; margin-right: 7px; padding: 2px 6px;
     border-radius: 6px; background: rgba(255, 220, 170, 0.14); color: #ffe9c8;
@@ -270,13 +287,22 @@
     color: rgba(255, 230, 200, 0.45);
   }
 
-  #end h2 {
+  #end h2, #clear h2 {
     margin: 0 0 6px; font-size: clamp(38px, 5vw, 60px); letter-spacing: 0.04em; font-weight: 800;
     color: #ffb583;
   }
   #end h2.win { color: #ffd87a; }
+  #clear h2 { color: #ffd87a; }
+  #clear-reason { margin: 0 0 20px; font-size: 15px; color: rgba(255, 240, 220, 0.82); }
+  #clear-note {
+    margin-top: 10px; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+    color: rgba(111, 240, 216, 0.55);
+  }
   #end-reason { margin: 0 0 20px; font-size: 15px; color: rgba(255, 240, 220, 0.82); }
-  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 0 auto 8px; max-width: 580px; }
+  .stats {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
+    gap: 10px; margin: 0 auto 8px; max-width: 580px;
+  }
   .stats div {
     padding: 12px 8px; background: rgba(255, 226, 180, 0.07);
     border: 1px solid rgba(255, 214, 160, 0.16); border-radius: 12px;
@@ -294,7 +320,7 @@
 </style>
 </head>
 <body>
-<canvas id="view" aria-label="Tideforge: a floating voxel island over a glowing sea that climbs one layer every 45 seconds"></canvas>
+<canvas id="view" aria-label="Tideforge: a floating voxel island over a glowing sea that climbs one layer per stage beat, through stages that never stop coming"></canvas>
 
 <div id="hud" class="hidden">
   <div id="stats">
@@ -303,14 +329,17 @@
       <span class="value" id="shards">0 / 6</span>
       <p id="goal-line">Dig <b>6 Sunshards</b> out of the low rock, then climb and touch the Beacon.</p>
       <p id="risk">Shards about to drown</p>
+      <p id="shard-hint" aria-live="polite"></p>
     </div>
     <div class="stat panel"><span class="label">Height above sea</span><span class="value" id="height">0 m</span></div>
   </div>
 
   <div id="tide" class="panel">
+    <div id="stage-line">Stage <b id="stage-number">1</b></div>
     <div id="tide-label">Tide rises in</div>
     <div id="tide-clock">45</div>
     <div id="tide-level">waterline +0</div>
+    <div id="next-layer">next layer +1</div>
   </div>
 
   <div id="crosshair"></div>
@@ -335,16 +364,32 @@
   <div class="card">
     <div class="eyebrow">A floating island &middot; a luminous tide</div>
     <h1>TIDEFORGE</h1>
-    <p class="goal">Dig six <b>Sunshards</b> out of the low rock, forge them a tower of Sunstone, and touch the Beacon above the island.</p>
-    <p class="twist">Every 45 seconds the sea climbs one whole layer of the island and dissolves it. Anything you place above the waterline hardens into <b>Sunstone</b> and holds. Sunshards still buried when the water reaches them drown, so the clock is the game.</p>
+    <p class="goal">Dig a full set of <b>Sunshards</b> out of the low rock, forge them a tower of Sunstone, and touch the Beacon. Clearing a stage starts the next, harder one on a new island.</p>
+    <p class="twist">Every stage beat the sea climbs one whole layer of the island and dissolves it. Anything you place above the waterline hardens into <b>Sunstone</b> and holds. Sunshards still buried when the water reaches them drown, and the HUD calls out how far the nearest one is — but never which way.</p>
     <div class="keys">
       <span><b>WASD</b>walk</span><span><b>Shift</b>run</span><span><b>Space</b>jump</span>
       <span><b>Mouse</b>look</span><span><b>LMB</b>mine</span><span><b>RMB</b>place</span>
       <span><b>F</b>build up</span><span><b>1-6</b>block</span><span><b>Z</b>forge stone</span>
       <span><b>X</b>forge charm</span><span><b>T</b>hold tide</span><span><b>R</b>restart</span>
+      <span class="wide"><b>Enter</b>skips a stage-clear card &middot; the hint gives a distance, never a direction</span>
     </div>
     <button class="cta" id="play" type="button">Click to play</button>
-    <div class="foot">6 Sunshards &middot; light the Beacon &middot; stay above the waterline &middot; M mutes</div>
+    <div class="foot">Stage 1: 6 Sunshards &middot; each clear starts a harder stage &middot; M mutes</div>
+  </div>
+</div>
+
+<div id="clear" class="screen hidden">
+  <div class="card panel">
+    <h2 id="clear-title">Stage 1 cleared</h2>
+    <p id="clear-reason"></p>
+    <div class="stats">
+      <div><span class="k">Shards</span><span class="v" id="clear-shards">6 / 6</span></div>
+      <div><span class="k">Next tide</span><span class="v" id="clear-tide">35 s</span></div>
+      <div><span class="k">Next shards</span><span class="v" id="clear-goal">7</span></div>
+      <div><span class="k">Score</span><span class="v" id="clear-score">0</span></div>
+    </div>
+    <button class="cta" id="next" type="button">On to Stage 2</button>
+    <div id="clear-note">the score carries &middot; only the sea ends the run</div>
   </div>
 </div>
 
@@ -353,6 +398,7 @@
     <h2 id="end-title">Tide took you</h2>
     <p id="end-reason"></p>
     <div class="stats">
+      <div><span class="k">Stage</span><span class="v" id="end-stage">1</span></div>
       <div><span class="k">Sunshards</span><span class="v" id="end-shards">0 / 6</span></div>
       <div><span class="k">Height</span><span class="v" id="end-height">0 m</span></div>
       <div><span class="k">Survived</span><span class="v" id="end-time">0 s</span></div>

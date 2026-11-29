@@ -8,7 +8,9 @@
 //   node serve.ts --host 0.0.0.0  listen on the LAN as well
 //
 // If the chosen port is taken it walks up to the next free one and says which it settled on, so a
-// second checkout (or a forgotten tab) never turns into a silent failure.
+// second checkout (or a forgotten tab) never turns into a silent failure. GET /__health answers a
+// small JSON line, so scripts/shoot.mjs and scripts/verify.mjs can wait for a live server instead of
+// sleeping and hoping.
 
 import { createReadStream, statSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -62,6 +64,18 @@ const server = createServer((request, response) => {
   }
   if (pathname.endsWith('/')) pathname += 'index.html';
 
+  // Readiness probe: no filesystem access, no game state, just proof that this process is serving.
+  if (pathname === '/__health') {
+    const body = JSON.stringify({ ok: true, service: 'tideforge', game: gameRoot });
+    response.writeHead(200, {
+      'content-type': 'application/json; charset=utf-8',
+      'content-length': Buffer.byteLength(body),
+      'cache-control': 'no-store',
+    });
+    response.end(request.method === 'HEAD' ? undefined : body);
+    return;
+  }
+
   const file = resolve(join(gameRoot, normalize(pathname)));
   if (file !== gameRoot && !file.startsWith(gameRoot + sep)) {
     response.writeHead(403).end('outside game/');
@@ -83,6 +97,10 @@ const server = createServer((request, response) => {
     'content-length': size,
     // A game under development should never be served from a cache.
     'cache-control': 'no-store',
+    // The page is one origin with one job; do not let a browser second-guess the types or leak the
+    // local path in a referer.
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'no-referrer',
   });
   if (request.method === 'HEAD') {
     response.end();
@@ -116,6 +134,7 @@ function listen(port: number, attemptsLeft: number): void {
   server.listen(port, host, () => {
     const shown = host === '0.0.0.0' ? 'localhost' : host;
     console.log(`Tideforge is served at http://${shown}:${port} (game/ is ${gameRoot})`);
+    console.log(`health: http://${shown}:${port}/__health`);
   });
 }
 

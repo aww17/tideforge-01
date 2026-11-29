@@ -1,16 +1,23 @@
-// The tide. It waits at sea level, climbs one layer every TIDE_INTERVAL seconds, and drowns every
+// The tide. It waits at sea level, climbs one layer every `state.interval` seconds, and drowns every
 // block in that layer: living rock turns to Drowned Rock (dark, dead, still solid) so the island's
 // drowned band grows visibly with the sea, while Sunstone alone holds its colour and its place.
 // Sunshards are not spared: a shard still buried when the sea reaches its layer is lost for good,
 // which is why the HUD's waterline is a deadline, not a decoration. Ten seconds before a rise the
 // clock starts to pulse; the last five seconds turn the scene urgent and start the swell once. A Tide
 // Charm holds the whole thing still.
+//
+// The beat is per stage: stage 1 gives 45 seconds a layer, and the game tightens it from there. The
+// tide never decides that itself, it only reads `setBeat`, so a stage's clock and its rules change
+// together.
 
 import { DROWNED, SUNSHARD, tideProof } from './blocks.js';
 
 export const TIDE_INTERVAL = 45;
 export const TIDE_NOTICE = 10;
 export const TIDE_WARNING = 5;
+
+/** Never let a stage's clock get silly: a 3-second rise would be unplayable and unreadable. */
+export const TIDE_MIN_INTERVAL = 8;
 
 export function createTide(world, render, audio, hooks = {}) {
   const state = {
@@ -22,6 +29,8 @@ export function createTide(world, render, audio, hooks = {}) {
     swellPlayed: false,
     melted: 0,
     drowned: 0,
+    // The current stage's beat, in seconds per layer. The game sets it when a stage begins.
+    interval: TIDE_INTERVAL,
     untilRise: TIDE_INTERVAL,
   };
 
@@ -73,7 +82,14 @@ export function createTide(world, render, audio, hooks = {}) {
     if (hooks.onRise) hooks.onRise(state.height, melted);
   }
 
-  function reset() {
+  /** A new stage gets a new beat; call it before the stage's first frame. */
+  function setBeat(seconds) {
+    const next = Number.isFinite(seconds) ? seconds : TIDE_INTERVAL;
+    state.interval = Math.max(TIDE_MIN_INTERVAL, next);
+    state.untilRise = state.interval - (state.elapsed % state.interval);
+  }
+
+  function reset(seconds = state.interval) {
     state.height = 0;
     state.elapsed = 0;
     state.warning = false;
@@ -82,7 +98,8 @@ export function createTide(world, render, audio, hooks = {}) {
     state.swellPlayed = false;
     state.melted = 0;
     state.drowned = 0;
-    state.untilRise = TIDE_INTERVAL;
+    setBeat(seconds);
+    state.untilRise = state.interval;
     render.setTideHeight(0, false, false);
     render.snapSea();
   }
@@ -90,12 +107,12 @@ export function createTide(world, render, audio, hooks = {}) {
   /** Jump straight to a layer (the staged screenshot scenes use this; play never does). */
   function setHeight(height) {
     state.height = height;
-    state.elapsed = height * TIDE_INTERVAL + 12;
+    state.elapsed = height * state.interval + 12;
     state.warning = false;
     state.notice = false;
     state.held = 0;
     state.swellPlayed = false;
-    state.untilRise = TIDE_INTERVAL - (state.elapsed % TIDE_INTERVAL);
+    state.untilRise = state.interval - (state.elapsed % state.interval);
     render.setTideHeight(height, false, false);
     render.snapSea();
   }
@@ -116,7 +133,7 @@ export function createTide(world, render, audio, hooks = {}) {
       state.held = Math.max(0, state.held - dt);
       state.warning = false;
       state.notice = false;
-      state.untilRise = TIDE_INTERVAL - (state.elapsed % TIDE_INTERVAL);
+      state.untilRise = state.interval - (state.elapsed % state.interval);
       render.setTideHeight(state.height, false, state.held > 0);
       if (state.held === 0 && hooks.onHoldEnd) hooks.onHoldEnd();
       return;
@@ -124,10 +141,10 @@ export function createTide(world, render, audio, hooks = {}) {
 
     state.elapsed += dt;
 
-    const due = Math.floor(state.elapsed / TIDE_INTERVAL);
+    const due = Math.floor(state.elapsed / state.interval);
     while (state.height < due) rise();
 
-    const untilRise = TIDE_INTERVAL - (state.elapsed % TIDE_INTERVAL);
+    const untilRise = state.interval - (state.elapsed % state.interval);
     state.untilRise = untilRise;
     state.notice = untilRise <= TIDE_NOTICE;
     state.warning = untilRise <= TIDE_WARNING;
@@ -144,6 +161,7 @@ export function createTide(world, render, audio, hooks = {}) {
     state,
     update,
     reset,
+    setBeat,
     setHeight,
     hold,
     meltLayer,
@@ -158,6 +176,13 @@ export function createTide(world, render, audio, hooks = {}) {
     },
     get held() {
       return state.held;
+    },
+    /** The layer the next rise will take: the HUD's preview reads this, not height + 1 by hand. */
+    get nextLayer() {
+      return state.height + 1;
+    },
+    get interval() {
+      return state.interval;
     },
   };
 }

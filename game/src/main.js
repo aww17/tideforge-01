@@ -1,12 +1,13 @@
 // Boot and the one loop. It reads the URL for a seed (or a screenshot scene), builds the world and
 // the renderer, then either paints a staged still and raises window.__shotReady, or runs the game:
-// collect input, advance the game, aim the camera, paint the frame.
+// collect input, advance the game, aim the camera, paint the frame. A stage-clear card is the one
+// moment the loop takes an extra input: Enter (or the card's button) starts the next stage early.
 //
 // The loop is also where the sea is felt rather than read: the renderer's waterline is fed by the
 // tide each frame, and a submerged camera tells the HUD to tint the whole screen.
 
 import { createAudio } from './audio.js';
-import { MODE_LOST, MODE_PLAY, MODE_TITLE, MODE_WON, createGame } from './game.js';
+import { MODE_CLEAR, MODE_LOST, MODE_PLAY, MODE_TITLE, MODE_WON, createGame } from './game.js';
 import { createHud } from './hud.js';
 import { createInput } from './input.js';
 import { EYE_HEIGHT } from './player.js';
@@ -37,6 +38,16 @@ fit();
 
 function runShot(name) {
   stageShot(name, game);
+  // A small, readable signature of the still for scripts/shoot.mjs: which stage it is, and what the
+  // HUD's proximity line says. It never affects the frame.
+  window.__shotMeta = {
+    scene: name,
+    stage: game.run.stage,
+    mode: game.run.mode,
+    shardGoal: game.run.shardGoal,
+    hint: game.run.hintText || null,
+    nextLayer: game.run.nextLayer,
+  };
   let painted = 0;
   function paint() {
     render.camera.updateMatrixWorld();
@@ -74,6 +85,10 @@ function runGame() {
 
   document.getElementById('play').addEventListener('click', begin);
   document.getElementById('restart').addEventListener('click', begin);
+  document.getElementById('next').addEventListener('click', () => {
+    game.nextStage();
+    input.lock();
+  });
   resume.addEventListener('click', () => input.lock());
   canvas.addEventListener('mousedown', () => {
     if (!input.locked && (game.run.mode === MODE_PLAY || game.run.mode === MODE_TITLE)) input.lock();
@@ -105,6 +120,14 @@ function runGame() {
     const craft = input.takeCraft();
     const charm = input.takeCharm();
     if (input.takeMute()) hud.setMuted(audio.toggleMute());
+    // The stage-clear card is a real screen with a button, so give the cursor back for it. Enter still
+    // skips straight through, and the next lock is taken when play resumes.
+    if (mode === MODE_CLEAR && input.locked) input.unlock();
+    if (input.takeAdvance() && mode === MODE_CLEAR) {
+      // Enter and the button are the same action, and both try to take the mouse back for play.
+      game.nextStage();
+      input.lock();
+    }
     if (input.takeRestart() && (mode === MODE_WON || mode === MODE_LOST)) begin();
 
     const frozen = mode === MODE_PLAY && !input.locked;

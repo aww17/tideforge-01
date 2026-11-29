@@ -2,6 +2,10 @@
 // is driven directly and the world is read back, so these are behaviour checks rather than unit
 // tests of copied-out logic.
 //
+// They cover the stage ladder (a win hands over to a harder stage instead of ending the run, and the
+// score is carried), the distance-only proximity hint, the next-layer preview and the shard streak,
+// as well as the tide, the forge, the Beacon and losing that the game shipped with.
+//
 // usage: node scripts/verify.mjs [url]
 
 import { spawn } from 'node:child_process';
@@ -201,21 +205,134 @@ const CHECKS = `(() => {
   check('F builds a block under the player', game.player.y > yBefore + 0.6 && game.inventory[1] === blocksBefore - 1,
     game.player.y.toFixed(2) + ' vs ' + yBefore.toFixed(2));
 
-  // The Beacon stays cold until six Sunshards are in hand, then wins the run.
+  // The Beacon stays cold until the stage's full set is in hand, then clears the stage: the run does
+  // not end, the next stage begins on a new island with tighter rules and the score carries.
   game.start();
+  const stageOneSignature = [];
+  world.eachSolid((x, y, z, type) => {
+    if (stageOneSignature.length < 40) stageOneSignature.push(x + ',' + y + ',' + z + ',' + type);
+  });
   const beacon = render.beacon;
   game.player.x = beacon.x + 0.5;
   game.player.y = beacon.y - 1.6;
   game.player.z = beacon.z + 0.5;
   game.player.vy = 0;
+  const stageOneGoal = game.run.shardGoal;
   game.setShards(3);
   step(1);
-  check('a cold Beacon does not win', game.run.mode === 'play', game.run.mode);
-  game.setShards(6);
+  check('a cold Beacon does not clear the stage', game.run.mode === 'play', game.run.mode);
+  game.setShards(stageOneGoal);
   step(1);
-  check('six shards light the Beacon', game.run.mode === 'won', game.run.mode + ' score ' + game.run.score);
-  check('win screen shown', !document.getElementById('end').classList.contains('hidden'));
-  check('win screen shows the restart', !!document.getElementById('restart'));
+  check('a full set clears the stage', game.run.mode === 'clear' && game.run.stage === 1, game.run.mode + ' stage ' + game.run.stage);
+  const clearTitle = document.getElementById('clear-title').textContent;
+  check('the stage-clear card names the stage and the score',
+    /Stage 1 cleared/.test(clearTitle)
+      && !document.getElementById('clear').classList.contains('hidden')
+      && document.getElementById('clear-score').textContent === String(game.run.score),
+    clearTitle + ' / ' + game.run.score);
+  check('the stage-clear card offers the next stage', /Stage 2/.test(document.getElementById('next').textContent),
+    document.getElementById('next').textContent);
+  const banked = game.run.score;
+  game.nextStage();
+  check('the next stage starts with a faster tide',
+    game.run.stage === 2 && game.run.mode === 'play' && game.tide.state.interval === 35,
+    'stage ' + game.run.stage + ' beat ' + game.tide.state.interval);
+  check('stage 2 wants more shards to light the Beacon', game.run.shardGoal === 7 && world.aliveShards() >= 11,
+    game.run.shardGoal + ' needed, ' + world.aliveShards() + ' buried');
+  check('stage 2 is a freshly seeded island', (() => {
+    const second = [];
+    world.eachSolid((x, y, z, type) => {
+      if (second.length < 40) second.push(x + ',' + y + ',' + z + ',' + type);
+    });
+    return second.join('|') !== stageOneSignature.join('|');
+  })());
+  check('the score carries across the stage change',
+    game.run.carried === banked && game.run.score >= banked,
+    'carried ' + game.run.carried + ', score ' + game.run.score);
+  check('the HUD shows the new stage',
+    document.getElementById('stage-number').textContent === '2',
+    document.getElementById('stage-number').textContent);
+  check('a restart from a cleared stage goes back to stage 1', (() => {
+    game.start();
+    return game.run.stage === 1 && game.run.shardGoal === 6 && game.tide.state.interval === 45;
+  })(), game.run.stage + ' / ' + game.run.shardGoal);
+
+  // The ladder's later rungs, and the clamps that stop it collapsing.
+  game.setStage(3);
+  check('stage 3 tightens the beat, the set and the charm',
+    game.tide.state.interval === 28 && game.run.shardGoal === 8 && game.run.charmSeconds === 12
+      && world.aliveShards() >= 12,
+    game.tide.state.interval + ' s / ' + game.run.shardGoal + ' shards / ' + game.run.charmSeconds + ' s charm');
+  game.setStage(14);
+  check('the stage ladder clamps instead of collapsing',
+    game.tide.state.interval === 15 && game.run.charmSeconds === 8 && game.run.shardGoal === 19,
+    game.tide.state.interval + ' s / ' + game.run.charmSeconds + ' s charm / ' + game.run.shardGoal + ' shards');
+
+  // The proximity hint: a distance every ten seconds, and never a bearing.
+  game.start();
+  step(Math.ceil(10.4 * 60));
+  const hintNode = document.getElementById('shard-hint');
+  const hintText = hintNode.textContent;
+  check('the proximity hint pulses on the HUD', hintNode.classList.contains('on'), hintText);
+  check('the hint reports a distance',
+    hintText.indexOf('Nearest shard: ') === 0 && hintText.indexOf(' blocks away') > 0,
+    hintText);
+  const directionWords = ['north', 'south', 'east', 'west', 'left', 'right', 'ahead', 'behind', 'toward', 'towards'];
+  const hintLower = hintText.toLowerCase();
+  const hasDirectionWord = directionWords.some((word) => hintLower.indexOf(word) !== -1);
+  const hasArrow = Array.from(hintText).some((symbol) => {
+    const code = symbol.codePointAt(0);
+    return (code >= 0x2190 && code <= 0x21ff) || (code >= 0x2b00 && code <= 0x2bff)
+      || (code >= 0x25b2 && code <= 0x25bc);
+  });
+  check('the hint never reports a direction', !hasDirectionWord && !hasArrow, hintText);
+  check('the hint fades again between pulses', (() => {
+    step(Math.ceil(9 * 60));
+    return !hintNode.classList.contains('on');
+  })(), hintNode.textContent);
+
+  // The next-layer preview names the layer the sea takes next, and follows a rise.
+  check('the next layer preview is on the HUD',
+    game.run.nextLayer === 1
+      && document.getElementById('next-layer').textContent.indexOf('next layer +1') === 0,
+    document.getElementById('next-layer').textContent);
+  step(Math.ceil(31 * 60));
+  check('the preview moves up with the tide',
+    game.tide.state.height === 1 && game.run.nextLayer === 2,
+    'height ' + game.tide.state.height + ', preview +' + game.run.nextLayer);
+
+  // Streak: two shards dug back to back pay a bonus. Two known shards are hung in open air in
+  // clear columns above the island, so the two rays are as deterministic as the single-shard check.
+  game.start();
+  const hangShard = (x, z) => {
+    world.set(x, 20, z, SUNSHARD);
+    world.shards.push({ x, y: 20, z, alive: true });
+    for (let y = 21; y <= 25; y += 1) world.set(x, y, z, 0);
+  };
+  const aimDown = (x, z) => {
+    game.player.x = x + 0.5;
+    game.player.y = 23;
+    game.player.z = z + 0.5;
+    game.player.vy = 0;
+    game.player.yaw = 0;
+    game.player.pitch = -1.5;
+  };
+  hangShard(3, 3);
+  hangShard(5, 5);
+  aimDown(3, 3);
+  step(1, { break: true });
+  aimDown(5, 5);
+  step(11); // let the break cooldown run out without moving off the second shard
+  aimDown(5, 5);
+  step(1, { break: true });
+  check('two quick shards make a streak',
+    game.run.streak === 2 && game.run.streakBonus >= 25 && game.run.shards === 2,
+    'streak ' + game.run.streak + ', bonus ' + game.run.streakBonus + ', shards ' + game.run.shards);
+
+  // The adaptive bed is part of the audio kit the game drives.
+  check('the ambient bed follows the stage',
+    typeof game.audio.setMood === 'function' && typeof game.audio.setStage === 'function'
+      && typeof game.audio.stageClear === 'function');
 
   // The sea ends the run, and a restart gives a fresh island.
   game.start();

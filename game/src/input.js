@@ -1,7 +1,7 @@
 // Input is collected here and handed to the loop one frame at a time. Look and the one-shot actions
-// (craft, charm, restart, mute) are consumed with take* methods; held keys and held mouse buttons are
-// read as state. The module keeps no game state of its own, so the same code can be driven by the
-// real keyboard or by a scripted frame.
+// (craft, charm, restart, mute, advance) are consumed with take* methods; held keys and held mouse
+// buttons are read as state. The module keeps no game state of its own, so the same code can be
+// driven by the real keyboard or by a scripted frame.
 //
 // Breaking and placing are held, not tapped: a pit is dug by keeping the button down, which matters
 // when the tide is a minute away.
@@ -31,6 +31,8 @@ export function createInput(canvas) {
   let charmQueued = false;
   let restartQueued = false;
   let muteQueued = false;
+  // Space is jump during play: the loop only reads this while a stage-clear card is up.
+  let advanceQueued = false;
   let locked = false;
 
   function on(target, type, handler, options) {
@@ -51,10 +53,12 @@ export function createInput(canvas) {
     if (event.repeat) return;
     if (event.code === 'KeyR') restartQueued = true;
     if (event.code === 'KeyM') muteQueued = true;
+    if (event.code === 'Enter' || event.code === 'NumpadEnter') advanceQueued = true;
     if (event.code === 'KeyZ') craftQueued = 'sunstone';
     if (event.code === 'KeyX') craftQueued = 'charm';
     if (event.code === 'KeyT') charmQueued = true;
-    const digit = /^Digit([1-6])$/.exec(event.code);
+    // Both rows of digits select a hotbar slot: a laptop's number row and a desk keyboard's pad.
+    const digit = /^(?:Digit|Numpad)([1-6])$/.exec(event.code);
     if (digit) {
       currentSlot = Number(digit[1]) - 1;
       slotQueued = currentSlot;
@@ -67,6 +71,7 @@ export function createInput(canvas) {
 
   on(window, 'blur', () => {
     held.clear();
+    advanceQueued = false;
     releaseMouse();
   });
 
@@ -164,6 +169,11 @@ export function createInput(canvas) {
     takeRestart() {
       const value = restartQueued;
       restartQueued = false;
+      return value;
+    },
+    takeAdvance() {
+      const value = advanceQueued;
+      advanceQueued = false;
       return value;
     },
     takeMute() {

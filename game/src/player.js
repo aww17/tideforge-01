@@ -4,8 +4,8 @@
 // steps so it can never tunnel through a block.
 //
 // Two extras carry the twist: `playerFits` lets the build-up move check headroom before it stacks a
-// block under the player's feet, and `submerged` reports how deep the body is under the sea surface
-// so a run can end the moment the tide closes over it.
+// block under the player's feet, and `pointDistance` measures to a buried block for the shard
+// proximity hint. The hint is deliberately distance-only: the walker knows how far, never where.
 
 import { AIR } from './blocks.js';
 
@@ -161,6 +161,35 @@ export function stepPlayer(world, player, dt, move, jump, sprint = false) {
 /** The camera's position: the walker's eyes. */
 export function eyePosition(player) {
   return { x: player.x, y: player.y + EYE_HEIGHT, z: player.z };
+}
+
+/**
+ * Straight-line distance from the middle of the walker's body to a point in the voxel grid. Used by
+ * the shard proximity hint, which reports the number and nothing about the bearing.
+ */
+export function pointDistance(player, point) {
+  const dx = point.x - player.x;
+  const dy = point.y - (player.y + PLAYER_HEIGHT * 0.5);
+  const dz = point.z - player.z;
+  return Math.hypot(dx, dy, dz);
+}
+
+/**
+ * The distance to the nearest living Sunshard, or Infinity when none are left. This is the only thing
+ * the hint pulse is allowed to learn from the shard list: a scalar, with the bearing thrown away.
+ */
+export function nearestShardDistance(player, shards) {
+  let nearest = Infinity;
+  for (const shard of shards) {
+    if (!shard.alive) continue;
+    const distance = pointDistance(player, {
+      x: shard.x + 0.5,
+      y: shard.y + 0.5,
+      z: shard.z + 0.5,
+    });
+    if (distance < nearest) nearest = distance;
+  }
+  return nearest;
 }
 
 /** The unit vector the walker is looking along. */

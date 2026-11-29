@@ -3,8 +3,11 @@
 // a few things: what a cell holds, where the highest solid cell of a column is, which Sunshards are
 // still alive, and how to walk the solid cells (or one horizontal layer at a time).
 //
-// A run's ten Sunshards are buried in the bottom three layers of the rock, which is exactly where the
+// A stage's Sunshards are buried in the bottom three layers of the rock, which is exactly where the
 // tide goes first: every shard has a deadline, set by the layer it sleeps in.
+//
+// Every stage rebuilds the island from a different seed derived from the run's base seed, so stage 2
+// is a new place rather than last stage's crater. A restart still returns to stage 1's island.
 
 import { AIR, CRAGSTONE, CLOUDWOOD, LEAFPUFF, LOAM, MEADOW, SHARD_COUNT, SUNSHARD } from './blocks.js';
 
@@ -48,9 +51,9 @@ function noise2(seed, x, z) {
 }
 
 export function createWorld(seed) {
+  const baseSeed = seed >>> 0;
+  let worldSeed = baseSeed;
   const cells = new Uint8Array(SIZE * SIZE * MAX_Y);
-  const cliffSeed = (seed ^ 0x51ed270b) >>> 0;
-  const rimSeed = (seed ^ 0x2545f491) >>> 0;
   const centre = (SIZE - 1) / 2;
   const heights = new Int16Array(SIZE * SIZE);
   const bases = new Int16Array(SIZE * SIZE);
@@ -93,7 +96,7 @@ export function createWorld(seed) {
   }
 
   /** Scatter Sunshards through the lowest three layers of the rock, away from the rim. */
-  function seedShards(random) {
+  function seedShards(random, shardCount = SHARD_COUNT) {
     const candidates = [];
     for (let x = 2; x < SIZE - 2; x += 1) {
       for (let z = 2; z < SIZE - 2; z += 1) {
@@ -108,7 +111,7 @@ export function createWorld(seed) {
         }
       }
     }
-    for (let placed = 0; placed < SHARD_COUNT && candidates.length > 0; placed += 1) {
+    for (let placed = 0; placed < shardCount && candidates.length > 0; placed += 1) {
       const pick = Math.floor(random() * candidates.length);
       const [x, y, z] = candidates.splice(pick, 1)[0];
       set(x, y, z, SUNSHARD);
@@ -192,9 +195,23 @@ export function createWorld(seed) {
     pit = { x: px, z: pz, top, depth: 2 };
   }
 
-  /** Rebuild the whole island from the seed. Every call produces exactly the same world. */
-  function generate() {
-    const random = mulberry32(seed ^ 0x9e3779b9);
+  /**
+   * The seed a stage draws its island from. Stage 1 is the run's own seed, so a restart lands on the
+   * island the player learned; every later stage is a new one, deterministically derived from it.
+   */
+  function stageSeed(stage) {
+    const level = Math.max(1, Math.floor(stage));
+    if (level <= 1) return baseSeed;
+    return (baseSeed + Math.imul(level, 0x9e3779b1)) >>> 0;
+  }
+
+  /** Rebuild the whole island from the current seed. Every call produces exactly the same world. */
+  function generate(shardCount = SHARD_COUNT) {
+    // The cliff and rim noise are keyed off the current seed too, not the run's first one: a new
+    // stage has to be a new coastline, not the same island with different shards in it.
+    const cliffSeed = (worldSeed ^ 0x51ed270b) >>> 0;
+    const rimSeed = (worldSeed ^ 0x2545f491) >>> 0;
+    const random = mulberry32(worldSeed ^ 0x9e3779b9);
     cells.fill(AIR);
     shards.length = 0;
     peak = 0;
@@ -229,7 +246,7 @@ export function createWorld(seed) {
       }
     }
 
-    seedShards(random);
+    seedShards(random, shardCount);
     plantGroves(random);
     carveStartPit();
 
@@ -245,7 +262,10 @@ export function createWorld(seed) {
 
   return {
     size: SIZE,
-    seed,
+    baseSeed,
+    get seed() {
+      return worldSeed;
+    },
     spawn,
     // The live list: reset() refills this same array, so a shard marked drowned stays drowned.
     shards,
@@ -263,8 +283,18 @@ export function createWorld(seed) {
     aliveShards() {
       return shards.filter((shard) => shard.alive).length;
     },
-    reset() {
-      const info = generate();
+    /** Living Sunshards sitting in one horizontal layer: the next-layer preview reads this. */
+    shardsInLayer(y) {
+      return shards.filter((shard) => shard.alive && shard.y === y).length;
+    },
+    stageSeed,
+    /**
+     * Rebuild the island. `seed` picks a new one (a new stage); `shards` sets how many are buried,
+     * so a later stage can afford to bury more than an early one.
+     */
+    reset(options = {}) {
+      if (Number.isFinite(options.seed)) worldSeed = options.seed >>> 0;
+      const info = generate(Number.isFinite(options.shards) ? options.shards : SHARD_COUNT);
       spawn.y = topAt(Math.floor(centre), Math.floor(centre)) + 1.2;
       return info;
     },

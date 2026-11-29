@@ -7,6 +7,10 @@
 //
 // One browser is reused for a whole batch, which keeps the four stills consistent in renderer and
 // profile and makes a re-shoot a single command.
+//
+// Each shot also reads back the page's own window.__shotMeta (stage, mode, shard goal, hint line), so
+// a re-shoot prints what the still actually shows instead of trusting the file name. `--only=3-dig`
+// re-takes a single scene when one frame is all that changed.
 
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -23,6 +27,7 @@ const base = flag('base', 'http://localhost:8080');
 const outDir = flag('out', 'screenshots');
 const quality = Number(flag('quality', 90));
 const extraWait = Number(flag('wait', 0));
+const only = flag('only', null);
 
 /** Either one explicit URL and file, or the whole shots.json list. */
 function planShots() {
@@ -32,23 +37,51 @@ function planShots() {
   }
 
   const scenes = JSON.parse(readFileSync('shots.json', 'utf8'));
-  return scenes.map((scene) => {
-    const [width, height] = String(scene.size ?? '1280x800').split('x').map(Number);
-    return {
-      url: `${base}/${scene.query}`,
-      file: join(outDir, scene.name),
-      width: width || 1280,
-      height: height || 800,
-      wait: Number(scene.wait ?? 0),
-    };
-  });
+  return scenes
+    .filter((scene) => !only || scene.name.includes(only))
+    .map((scene) => {
+      const [width, height] = String(scene.size ?? '1280x800').split('x').map(Number);
+      return {
+        url: `${base}/${scene.query}`,
+        file: join(outDir, scene.name),
+        width: width || 1280,
+        height: height || 800,
+        wait: Number(scene.wait ?? 0),
+        stage: Number(scene.stage ?? 0),
+        // A scene may ask for a slightly higher JPEG quality than the batch default (the two
+        // screens with type in them do).
+        quality: Number(scene.quality ?? 0) || quality,
+        note: scene.note ?? '',
+      };
+    });
 }
 
 const shots = planShots();
+if (shots.length === 0) {
+  console.error(`no scenes matched --only=${only}`);
+  process.exit(1);
+}
+
+// Wait for the static server rather than racing it: /__health is the server's own readiness probe.
+async function waitForServer() {
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    try {
+      const response = await fetch(`${base}/__health`);
+      if (response.ok) return;
+    } catch {
+      // still starting
+    }
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  console.error(`no server at ${base} — run \`node serve.ts\` first`);
+  process.exit(1);
+}
+
 const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const profile = mkdtempSync(join(tmpdir(), 'tideforge-shoot-'));
 const debugPort = 9400 + Math.floor(Math.random() * 300);
 
+await waitForServer();
 const browser = spawn(EDGE, [
   '--headless=new',
   `--remote-debugging-port=${debugPort}`,
@@ -151,14 +184,22 @@ try {
 
     const capture = await send('Page.captureScreenshot', {
       format: 'jpeg',
-      quality,
+      quality: shot.quality ?? quality,
       captureBeyondViewport: false,
     });
     const bytes = Buffer.from(capture.data, 'base64');
     writeFileSync(shot.file, bytes);
 
     const title = await evaluate('document.title');
-    console.log(`wrote ${shot.file} (${bytes.length} bytes, ${shot.width}x${shot.height}) from "${title}"`);
+    const meta = await evaluate('JSON.stringify(window.__shotMeta ?? null)');
+    const parsed = meta ? JSON.parse(meta) : null;
+    const stageLine = parsed ? `stage ${parsed.stage}, ${parsed.mode}` : 'no stage metadata';
+    console.log(`wrote ${shot.file} (${bytes.length} bytes, ${shot.width}x${shot.height}) from "${title}" — ${stageLine}`);
+    if (shot.note) console.log(`  scene: ${shot.note}`);
+    if (parsed?.hint) console.log(`  hint: ${parsed.hint}`);
+    if (shot.stage && parsed && parsed.stage !== shot.stage) {
+      console.log(`  warning: shots.json expects stage ${shot.stage}, the page staged ${parsed.stage}`);
+    }
   }
 
   for (const problem of problems) console.log(`  ${problem}`);

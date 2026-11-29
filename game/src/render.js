@@ -5,6 +5,8 @@
 //
 // The sea is the twist's face: it is a real surface whose height follows the tide, so every rise is
 // visible from anywhere on the island, and standing under it turns the whole frame to deep water.
+// Two small stage-aware marks sit on top of that: the water darkens a little for each later stage,
+// and a faint amber sheet hangs one layer above the sea to show where it goes next.
 
 import { AIR, BLOCK_TYPES, LEAFPUFF, SUNSHARD, SUNSTONE } from './blocks.js';
 import { MAX_Y, SEA_LEVEL, SIZE } from './world.js';
@@ -170,6 +172,22 @@ export function createRender(canvas, world) {
   scene.add(beacon);
 
   let powered = false;
+
+  // --- The next layer ---------------------------------------------------------------------------
+  // A thin amber sheet one layer above the waterline: the layer the next rise will take. It is a
+  // preview, not a hint at any shard's position; the dark band that appears above it is the story.
+  const nextLayerMaterial = new THREE.MeshBasicMaterial({
+    color: 0xffb347,
+    transparent: true,
+    opacity: 0.09,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const nextLayerSheet = new THREE.Mesh(new THREE.PlaneGeometry(SIZE + 6, SIZE + 6), nextLayerMaterial);
+  nextLayerSheet.rotation.x = -Math.PI / 2;
+  nextLayerSheet.visible = false;
+  scene.add(nextLayerSheet);
 
   // --- The island -------------------------------------------------------------------------------
   const meshes = new Map();
@@ -407,6 +425,9 @@ export function createRender(canvas, world) {
 
   const seaLow = new THREE.Color(SEA_LOW);
   const seaHigh = new THREE.Color(SEA_HIGH);
+  const baseSeaLow = new THREE.Color(SEA_LOW);
+  const baseSeaHigh = new THREE.Color(SEA_HIGH);
+  const stageSea = new THREE.Color(0x0a4058);
   const mixColor = new THREE.Color();
 
   function updateSea(dt) {
@@ -452,6 +473,28 @@ export function createRender(canvas, world) {
       + Math.sin(seaTime * 2.2) * 0.015;
     crestMaterial.opacity = tideHeld ? 0.75 : tideWarning ? 0.7 : 0.34;
     crestMaterial.color.setHex(tideHeld ? 0xffd27a : 0xa9ffee);
+
+    // The next-layer sheet breathes so it reads as a warning without competing with the clock.
+    nextLayerMaterial.opacity = 0.05 + (Math.sin(seaTime * 1.6) + 1) * 0.025;
+  }
+
+  /**
+   * Later stages get a darker, older sea: the same water, several islands further in. Stage 1 keeps
+   * the colours the game shipped with, so a first run still looks like the cover.
+   */
+  function setStage(stage) {
+    const depth = Math.min(1, Math.max(0, (stage || 1) - 1) / 7);
+    seaLow.copy(baseSeaLow).lerp(stageSea, depth * 0.55);
+    seaHigh.copy(baseSeaHigh).lerp(stageSea, depth * 0.45);
+    // The island's mesh is tinted from the waterline, so a stage change wants a rebuild.
+    dirty = true;
+  }
+
+  /** Where the next rise will land: a sheet one block above the current tide height. */
+  function setNextLayer(layer) {
+    const height = Math.max(0, Math.floor(layer));
+    nextLayerSheet.position.set(SIZE / 2, SEA_LEVEL + height + 0.965, SIZE / 2);
+    nextLayerSheet.visible = height > 0;
   }
 
   function setTideHeight(height, warning, held) {
@@ -543,6 +586,8 @@ export function createRender(canvas, world) {
     updateEffects,
     clearEffects,
     setTideHeight,
+    setStage,
+    setNextLayer,
     snapSea,
     spawnDebris,
     spawnMelt,
