@@ -1,14 +1,35 @@
-// A run of Tideforge, start to finish. This module owns the walker, the tide, the inventory and the
-// numbers the HUD reads, and it is the only place that decides when a run is won or lost. The
-// screenshot scenes drive this same object, so a still is always a state the game can actually be in.
+// The rules of a run, start to finish. This module owns the walker, the tide, the inventory and every
+// number the HUD reads, and it is the only place that decides when a run is won or lost.
+//
+// The loop it enforces:
+//   mine  break Meadow, Loam, Cragstone, Cloudwood, Leafpuff
+//   dive  break down to the low rock for the ten Sunshards, before the tide's layer reaches them
+//   craft Z forges Sunstone from Cragstone and Loam, X forges a Tide Charm that holds the clock
+//   build F stacks the selected block under your feet, so a climb is a key held, not a puzzle
+//   survive every 45 s the sea climbs one layer and drowns what it finds; Sunstone stands
+//   win     carry six Sunshards up and touch the Beacon; it stays cold until the sixth is in hand
+//
+// The screenshot scenes drive this same object, so a still is always a state the game can be in.
 
-import { AIR, BLOCK_TYPES, PLACEABLE, SUNSHARD, hardenedType } from './blocks.js';
+import {
+  AIR,
+  BLOCK_TYPES,
+  CHARM_SECONDS,
+  PLACEABLE,
+  RECIPES,
+  SHARD_GOAL,
+  SUNSHARD,
+  canAfford,
+  costLabel,
+  hardenedType,
+} from './blocks.js';
 import {
   canOccupy,
   createPlayer,
   eyePosition,
   lookDirection,
   pickVoxel,
+  playerFits,
   respawn,
   stepPlayer,
 } from './player.js';
@@ -21,50 +42,95 @@ export const MODE_LOST = 'lost';
 
 /** What a fresh run starts with, keyed by block id. Sunstone is earned, never given. */
 const STARTING_BLOCKS = {
-  1: 30,
-  2: 24,
-  3: 20,
-  5: 14,
-  6: 10,
+  1: 24,
+  2: 20,
+  3: 16,
+  5: 12,
+  6: 8,
   7: 0,
 };
 
-const SHARDS_TO_WIN = 6;
+const BREAK_COOLDOWN = 0.17;
+const PLACE_COOLDOWN = 0.2;
+const RAISE_COOLDOWN = 0.09;
+const BEACON_COOLDOWN = 1.4;
 
 export function createGame({ world, render, audio, hud }) {
   const player = createPlayer(world.spawn);
-  const tide = createTide(world, render, audio);
   const inventory = { ...STARTING_BLOCKS };
   let slot = 0;
   let target = null;
+  let breakTimer = 0;
+  let placeTimer = 0;
+  let raiseTimer = 0;
+  let beaconTimer = 0;
+  let warnedBelowTide = false;
 
   const run = {
     mode: MODE_TITLE,
     shards: 0,
+    shardGoal: SHARD_GOAL,
+    shardsLeft: 0,
+    atRisk: 0,
     elapsed: 0,
     height: world.spawn.y,
-    heightReached: 0,
+    heightReached: world.spawn.y,
     tideHeight: 0,
     untilRise: TIDE_INTERVAL,
+    tideHeld: 0,
     warning: false,
     notice: false,
-    timeLeft: 0,
+    charms: 0,
+    blocksPlaced: 0,
+    blocksMined: 0,
     score: 0,
     endReason: '',
   };
 
+  /** Short player-facing line in the middle of the screen; the HUD owns the fade. */
+  function toast(text, tone = 'info') {
+    if (hud.toast) hud.toast(text, tone);
+  }
+
+  const tide = createTide(world, render, audio, {
+    onShardLost(drowned) {
+      toast(`${drowned} Sunshard${drowned > 1 ? 's' : ''} drowned in the tide`, 'danger');
+    },
+    onRise(layer) {
+      if (layer === 1) toast('The sea is climbing — stay above the waterline', 'danger');
+    },
+    onHold(seconds) {
+      toast(`Tide held for ${Math.round(seconds)} s`, 'good');
+    },
+    onHoldEnd() {
+      toast('The tide is moving again', 'danger');
+      audio.tideResume();
+    },
+  });
+
   /** How long the island can survive in total: one tide per layer up to its peak. */
   const islandLifetime = () => (world.peak + 1) * TIDE_INTERVAL;
 
+  /** The height below which the sea owns the body. */
+  const drowningLine = () => Math.max(0.4, tide.state.height - 0.4);
+
   function refreshNumbers() {
     run.tideHeight = tide.state.height;
+    run.tideHeld = tide.state.held;
     run.untilRise = tide.state.untilRise ?? TIDE_INTERVAL;
     run.warning = tide.state.warning;
     run.notice = tide.state.notice;
     run.height = player.y;
     run.heightReached = Math.max(run.heightReached, player.y);
-    run.timeLeft = Math.max(0, islandLifetime() - run.elapsed);
-    run.score = Math.floor(run.shards + run.timeLeft);
+    run.shardsLeft = world.aliveShards();
+    // A shard in the layer the sea takes next is the one that cannot wait.
+    run.atRisk = world.shards.filter(
+      (shard) => shard.alive && shard.y <= tide.state.height + 1,
+    ).length;
+    run.score = Math.floor(
+      run.shards * 150 + run.heightReached * 8 + Math.max(0, islandLifetime() - run.elapsed),
+    );
+    render.setBeaconPowered(run.shards >= run.shardGoal);
   }
 
   function reset(toPlay) {
@@ -77,12 +143,22 @@ export function createGame({ world, render, audio, hud }) {
     Object.assign(inventory, STARTING_BLOCKS);
     run.mode = toPlay ? MODE_PLAY : MODE_TITLE;
     run.shards = 0;
+    run.shardsLeft = world.aliveShards();
+    run.atRisk = 0;
     run.elapsed = 0;
+    run.charms = 0;
+    run.blocksPlaced = 0;
+    run.blocksMined = 0;
     run.heightReached = world.spawn.y;
     run.endReason = '';
     run.score = 0;
     slot = 0;
     target = null;
+    breakTimer = 0;
+    placeTimer = 0;
+    raiseTimer = 0;
+    beaconTimer = 0;
+    warnedBelowTide = false;
     refreshNumbers();
     hud.showGame(run.mode);
   }
@@ -90,6 +166,7 @@ export function createGame({ world, render, audio, hud }) {
   function start() {
     reset(true);
     audio.unlock();
+    toast('Dig the Sunshards before the sea reaches them', 'good');
   }
 
   function finish(mode, reason) {
@@ -112,10 +189,18 @@ export function createGame({ world, render, audio, hud }) {
     const def = BLOCK_TYPES[type];
     render.spawnDebris(hit.x, hit.y, hit.z, def.side, 7, 3.4, 0.55);
     audio.breakPop();
+    run.blocksMined += 1;
 
     if (type === SUNSHARD) {
-      run.shards = Math.min(SHARDS_TO_WIN, run.shards + 1);
+      const shard = world.shards.find(
+        (entry) => entry.alive && entry.x === hit.x && entry.y === hit.y && entry.z === hit.z,
+      );
+      if (shard) shard.alive = false;
+      run.shards = Math.min(run.shardGoal, run.shards + 1);
       audio.shardChime();
+      toast(run.shards >= run.shardGoal
+        ? 'Six Sunshards — the Beacon is lit. Climb to it!'
+        : `Sunshard ${run.shards} / ${run.shardGoal}`, 'good');
     } else if (inventory[type] !== undefined) {
       inventory[type] = Math.min(999, inventory[type] + 1);
     }
@@ -123,20 +208,102 @@ export function createGame({ world, render, audio, hud }) {
 
   function placeBlock(hit) {
     const type = PLACEABLE[slot];
-    if (!type || (inventory[type] ?? 0) <= 0) return;
+    if (!type || (inventory[type] ?? 0) <= 0) {
+      toast('That slot is empty — mine or forge more', 'danger');
+      return;
+    }
 
     const x = hit.x + hit.nx;
     const y = hit.y + hit.ny;
     const z = hit.z + hit.nz;
-    if (y < 0 || y >= 48) return;
+    if (y < 0 || y >= 47) return;
     if (!canOccupy(world, player, x, y, z)) return;
 
     const placed = hardenedType(type, y, tide.state.height);
     world.set(x, y, z, placed);
     inventory[type] -= 1;
+    run.blocksPlaced += 1;
     render.markDirty();
     render.spawnDebris(x, y - 0.35, z, BLOCK_TYPES[placed].side, 3, 1.2, 0.35);
     audio.placeThunk();
+    if (placed !== type) audio.hardenSpark();
+    if (placed === type && y <= tide.state.height && !warnedBelowTide) {
+      warnedBelowTide = true;
+      toast('Below the waterline nothing hardens — the next rise takes it', 'danger');
+    }
+  }
+
+  /**
+   * The build-up move: stack the selected block in the cell at your feet and stand on it. This is how
+   * a tower goes up during a 45-second window instead of a jump-and-place puzzle.
+   */
+  function raiseUp() {
+    const type = PLACEABLE[slot];
+    if ((inventory[type] ?? 0) <= 0) {
+      toast(`No ${BLOCK_TYPES[type].name} left — mine or forge more`, 'danger');
+      return false;
+    }
+    const cx = Math.floor(player.x);
+    const cy = Math.floor(player.y + 0.001);
+    const cz = Math.floor(player.z);
+    if (cy < 0 || cy >= 47) return false;
+    if (world.get(cx, cy, cz) !== AIR) return false;
+    if (!playerFits(world, player.x, player.y + 1.02, player.z)) {
+      toast('No headroom to build up here', 'danger');
+      return false;
+    }
+
+    const placed = hardenedType(type, cy, tide.state.height);
+    world.set(cx, cy, cz, placed);
+    inventory[type] -= 1;
+    run.blocksPlaced += 1;
+    player.y = cy + 1.02;
+    player.vy = 0;
+    player.onGround = true;
+    render.markDirty();
+    render.spawnDebris(cx, cy + 0.1, cz, BLOCK_TYPES[placed].side, 3, 1.0, 0.3);
+    audio.placeThunk();
+    if (placed !== type) audio.hardenSpark();
+    return true;
+  }
+
+  /** Spend mined blocks on a recipe. Returns true when something was made. */
+  function craft(id) {
+    const recipe = RECIPES.find((entry) => entry.id === id);
+    if (!recipe) return false;
+    if (!canAfford(recipe, inventory)) {
+      toast(`${recipe.name}: need ${costLabel(recipe)}`, 'danger');
+      audio.deny();
+      return false;
+    }
+    for (const [type, count] of recipe.cost) inventory[type] -= count;
+    if (recipe.gives.type !== undefined) {
+      inventory[recipe.gives.type] = Math.min(999, (inventory[recipe.gives.type] ?? 0) + recipe.gives.count);
+      // Forging Sunstone selects it, so the next F or right click spends what was just made.
+      slot = PLACEABLE.indexOf(recipe.gives.type);
+      toast(`Forged ${recipe.name} — 1-6 to place it`, 'good');
+    } else {
+      run.charms += recipe.gives.charm ?? 1;
+      toast(`Forged a Tide Charm — T holds the tide ${CHARM_SECONDS} s`, 'good');
+    }
+    audio.forgeClang();
+    return true;
+  }
+
+  /** Spend a Tide Charm: the clock stops, the sea stops, and the HUD says so. */
+  function useCharm() {
+    if (run.charms <= 0) {
+      toast('No Tide Charm yet — X forges one from Loam and Cloudwood', 'danger');
+      audio.deny();
+      return false;
+    }
+    if (tide.state.held > 1) {
+      toast('The tide is already held', 'danger');
+      return false;
+    }
+    run.charms -= 1;
+    tide.hold(CHARM_SECONDS);
+    return true;
   }
 
   /** One frame of play; `controls` is whatever the input collected since the previous frame. */
@@ -150,25 +317,57 @@ export function createGame({ world, render, audio, hud }) {
     player.pitch = Math.max(-1.5, Math.min(1.5, player.pitch - controls.look.y * 0.0024));
     if (controls.slot >= 0) slot = controls.slot;
 
-    stepPlayer(world, player, dt, controls.move, controls.jump);
+    breakTimer = Math.max(0, breakTimer - dt);
+    placeTimer = Math.max(0, placeTimer - dt);
+    raiseTimer = Math.max(0, raiseTimer - dt);
+    beaconTimer = Math.max(0, beaconTimer - dt);
+
+    // Crafting and charms land before the clock advances, so a charm holds the very frame it is used.
+    if (controls.craft) craft(controls.craft);
+    if (controls.charm) useCharm();
+
+    stepPlayer(world, player, dt, controls.move, controls.jump, !!controls.sprint);
     run.elapsed += dt;
     tide.update(dt);
 
     const direction = lookDirection(player);
     target = pickVoxel(world, eyePosition(player), direction);
     render.setHighlight(target ? target.x : null, target ? target.y : 0, target ? target.z : 0);
-    if (target && controls.break) breakBlock(target);
-    if (target && controls.place) placeBlock(target);
+    if (target && controls.break && breakTimer <= 0) {
+      breakBlock(target);
+      breakTimer = BREAK_COOLDOWN;
+    }
+    if (target && controls.place && placeTimer <= 0) {
+      placeBlock(target);
+      placeTimer = PLACE_COOLDOWN;
+    }
+    if (controls.raise && raiseTimer <= 0) {
+      if (raiseUp()) raiseTimer = RAISE_COOLDOWN;
+      else raiseTimer = 0.3;
+    }
 
     refreshNumbers();
 
+    // The Beacon is the win: it only answers to a full set of Sunshards.
     const beacon = render.beacon;
-    const reach = Math.hypot(player.x - beacon.x, player.z - beacon.z);
-    if (player.y + 1.8 > beacon.y - 0.5 && reach < 2.6) {
-      finish(MODE_WON, 'You reached the Beacon.');
-    } else if (player.y < 0.4) {
-      audio.splash();
-      finish(MODE_LOST, 'You fell into the sea. Build higher, faster.');
+    const reach = Math.hypot(player.x - beacon.x, player.y + 1.1 - beacon.y, player.z - beacon.z);
+    if (reach < 3.1) {
+      if (run.shards >= run.shardGoal) {
+        finish(MODE_WON, `You lit the Beacon with all ${run.shardGoal} Sunshards.`);
+      } else if (beaconTimer <= 0) {
+        toast(`The Beacon is cold: ${run.shards} / ${run.shardGoal} Sunshards`, 'danger');
+        audio.beaconCold();
+        beaconTimer = BEACON_COOLDOWN;
+      }
+    }
+
+    if (run.mode === MODE_PLAY) {
+      if (player.y < drowningLine()) {
+        audio.splash();
+        finish(MODE_LOST, 'The sea closed over you. Build and dig above the waterline.');
+      } else if (world.aliveShards() + run.shards < run.shardGoal) {
+        finish(MODE_LOST, 'The tide drowned the last Sunshards. Nothing can light the Beacon now.');
+      }
     }
 
     hud.paint({ run, inventory, slot });
@@ -190,6 +389,10 @@ export function createGame({ world, render, audio, hud }) {
     reset,
     update,
     snapshot,
+    toast,
+    craft,
+    useCharm,
+    raiseUp,
     get slot() {
       return slot;
     },
@@ -198,6 +401,10 @@ export function createGame({ world, render, audio, hud }) {
     },
     setShards(count) {
       run.shards = count;
+    },
+    setCharms(count) {
+      run.charms = count;
+      refreshNumbers();
     },
     /** Put the tide (and the clock) at a given layer: for screenshots only. */
     forceTide(height, elapsedSeconds) {
@@ -208,8 +415,14 @@ export function createGame({ world, render, audio, hud }) {
       tide.state.untilRise = untilRise;
       tide.state.notice = untilRise <= 10;
       tide.state.warning = untilRise <= 5;
-      render.setTideHeight(height, tide.state.warning);
+      render.setTideHeight(height, tide.state.warning, false);
+      render.snapSea();
       refreshNumbers();
+    },
+    /** Paint the end screen from a staged win or loss: for screenshots only. */
+    finishForShot(mode, reason) {
+      run.mode = MODE_PLAY;
+      finish(mode, reason);
     },
     paint() {
       hud.paint({ run, inventory, slot });

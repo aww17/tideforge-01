@@ -2,6 +2,13 @@
 // game on http://localhost:8080 so it can be played in a desktop browser with no build step. It
 // answers GET and HEAD only, refuses to leave game/, and knows the handful of MIME types a browser
 // game needs.
+//
+//   node serve.ts                 http://127.0.0.1:8080
+//   node serve.ts --port 9000     another port
+//   node serve.ts --host 0.0.0.0  listen on the LAN as well
+//
+// If the chosen port is taken it walks up to the next free one and says which it settled on, so a
+// second checkout (or a forgotten tab) never turns into a silent failure.
 
 import { createReadStream, statSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -11,11 +18,17 @@ import { fileURLToPath } from 'node:url';
 const gameRoot = resolve(fileURLToPath(new URL('./game', import.meta.url)));
 
 const argv = process.argv.slice(2);
-const portIndex = argv.indexOf('--port');
-const requestedPort = portIndex === -1 ? 8080 : Number(argv[portIndex + 1]);
-const port = Number.isInteger(requestedPort) && requestedPort > 0 && requestedPort < 65536
+const flag = (name: string): string | null => {
+  const index = argv.indexOf(`--${name}`);
+  return index === -1 ? null : argv[index + 1] ?? null;
+};
+
+const requestedPort = Number(flag('port') ?? 8080);
+const basePort = Number.isInteger(requestedPort) && requestedPort > 0 && requestedPort < 65536
   ? requestedPort
   : 8080;
+const host = flag('host') ?? '127.0.0.1';
+const PORT_ATTEMPTS = 12;
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -33,7 +46,7 @@ const MIME_TYPES: Record<string, string> = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
-createServer((request, response) => {
+const server = createServer((request, response) => {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     response.writeHead(405, { allow: 'GET, HEAD' }).end('method not allowed');
     return;
@@ -61,17 +74,49 @@ createServer((request, response) => {
     if (!stats.isFile()) throw new Error('not a file');
     size = stats.size;
   } catch {
-    response.writeHead(404).end('not found');
+    response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('not found');
     return;
   }
 
   response.writeHead(200, {
     'content-type': MIME_TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream',
     'content-length': size,
+    // A game under development should never be served from a cache.
     'cache-control': 'no-store',
   });
-  if (request.method === 'HEAD') response.end();
-  else createReadStream(file).pipe(response);
-}).listen(port, '127.0.0.1', () => {
-  console.log(`Tideforge is served at http://localhost:${port}`);
+  if (request.method === 'HEAD') {
+    response.end();
+    return;
+  }
+  const stream = createReadStream(file);
+  // A file that disappears mid-read must not take the server down with an unhandled error event.
+  stream.on('error', () => response.destroy());
+  stream.pipe(response);
 });
+
+// Ctrl+C should stop cleanly and say so, rather than looking like a crash.
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    console.log('\nTideforge stopped.');
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 500).unref();
+  });
+}
+
+/** Try the requested port, then the next few, and give a plain answer when all are taken. */
+function listen(port: number, attemptsLeft: number): void {
+  server.once('error', (error: NodeJS.ErrnoException) => {
+    if (error.code === 'EADDRINUSE' && attemptsLeft > 0) {
+      listen(port + 1, attemptsLeft - 1);
+      return;
+    }
+    console.error(`Tideforge could not start on ${host}:${port}: ${error.message}`);
+    process.exitCode = 1;
+  });
+  server.listen(port, host, () => {
+    const shown = host === '0.0.0.0' ? 'localhost' : host;
+    console.log(`Tideforge is served at http://${shown}:${port} (game/ is ${gameRoot})`);
+  });
+}
+
+listen(basePort, PORT_ATTEMPTS - 1);

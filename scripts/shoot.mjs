@@ -1,18 +1,50 @@
-// One JPEG out of headless Edge, through the DevTools protocol. It waits for the page's own
+// Screenshots out of headless Edge, through the DevTools protocol. It waits for the page's own
 // window.__shotReady signal, so a staged scene is captured only after it has painted.
 //
-// usage: node scripts/shoot.mjs <url> <out.jpg> [width] [height] [waitMs]
+//   node scripts/shoot.mjs                        every scene in shots.json, into screenshots/
+//   node scripts/shoot.mjs <url> <out.jpg>        one page, as before
+//   node scripts/shoot.mjs --base http://localhost:8080 --out screenshots --quality 90
+//
+// One browser is reused for a whole batch, which keeps the four stills consistent in renderer and
+// profile and makes a re-shoot a single command.
 
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const [url, outFile, widthArg, heightArg, extraWaitArg] = process.argv.slice(2);
-const width = Number(widthArg ?? 1280);
-const height = Number(heightArg ?? 800);
-const extraWait = Number(extraWaitArg ?? 0);
+const argv = process.argv.slice(2);
+const flag = (name, fallback = null) => {
+  const index = argv.indexOf(`--${name}`);
+  return index === -1 ? fallback : argv[index + 1] ?? fallback;
+};
 
+const base = flag('base', 'http://localhost:8080');
+const outDir = flag('out', 'screenshots');
+const quality = Number(flag('quality', 90));
+const extraWait = Number(flag('wait', 0));
+
+/** Either one explicit URL and file, or the whole shots.json list. */
+function planShots() {
+  // The first bare argument in URL position means single-shot mode: `shoot.mjs <url> <out.jpg>`.
+  if (/^https?:/.test(argv[0] ?? '')) {
+    return [{ url: argv[0], file: argv[1] ?? 'shot.jpg', width: 1280, height: 800 }];
+  }
+
+  const scenes = JSON.parse(readFileSync('shots.json', 'utf8'));
+  return scenes.map((scene) => {
+    const [width, height] = String(scene.size ?? '1280x800').split('x').map(Number);
+    return {
+      url: `${base}/${scene.query}`,
+      file: join(outDir, scene.name),
+      width: width || 1280,
+      height: height || 800,
+      wait: Number(scene.wait ?? 0),
+    };
+  });
+}
+
+const shots = planShots();
 const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const profile = mkdtempSync(join(tmpdir(), 'tideforge-shoot-'));
 const debugPort = 9400 + Math.floor(Math.random() * 300);
@@ -28,7 +60,7 @@ const browser = spawn(EDGE, [
   '--enable-unsafe-swiftshader',
   '--use-gl=angle',
   '--use-angle=swiftshader',
-  `--window-size=${width},${height}`,
+  '--window-size=1280,800',
   'about:blank',
 ], { stdio: 'ignore' });
 
@@ -96,35 +128,39 @@ async function evaluate(expression) {
 try {
   await send('Page.enable');
   await send('Runtime.enable');
-  await send('Emulation.setDeviceMetricsOverride', {
-    width,
-    height,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
-  await send('Page.navigate', { url });
 
-  // A staged shot raises __shotReady; a plain page is captured once it has finished loading.
-  for (let attempt = 0; attempt < 160; attempt += 1) {
-    await sleep(100);
-    const done = await evaluate('window.__shotReady === true'
-      + ' || (window.__shotReady === undefined'
-      + ' && document.readyState === "complete"'
-      + ' && !new URLSearchParams(location.search).has("shot"))');
-    if (done) break;
+  for (const shot of shots) {
+    await send('Emulation.setDeviceMetricsOverride', {
+      width: shot.width,
+      height: shot.height,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await send('Page.navigate', { url: shot.url });
+
+    // A staged shot raises __shotReady; a plain page is captured once it has finished loading.
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      await sleep(100);
+      const done = await evaluate('window.__shotReady === true'
+        + ' || (window.__shotReady === undefined'
+        + ' && document.readyState === "complete"'
+        + ' && !new URLSearchParams(location.search).has("shot"))');
+      if (done) break;
+    }
+    await sleep(700 + extraWait + (shot.wait ?? 0));
+
+    const capture = await send('Page.captureScreenshot', {
+      format: 'jpeg',
+      quality,
+      captureBeyondViewport: false,
+    });
+    const bytes = Buffer.from(capture.data, 'base64');
+    writeFileSync(shot.file, bytes);
+
+    const title = await evaluate('document.title');
+    console.log(`wrote ${shot.file} (${bytes.length} bytes, ${shot.width}x${shot.height}) from "${title}"`);
   }
-  await sleep(700 + extraWait);
 
-  const capture = await send('Page.captureScreenshot', {
-    format: 'jpeg',
-    quality: 90,
-    captureBeyondViewport: false,
-  });
-  const bytes = Buffer.from(capture.data, 'base64');
-  writeFileSync(outFile, bytes);
-
-  const title = await evaluate('document.title');
-  console.log(`wrote ${outFile} (${bytes.length} bytes) from "${title}"`);
   for (const problem of problems) console.log(`  ${problem}`);
 } finally {
   socket.close();

@@ -1,6 +1,6 @@
 [
-  { "name": "1-title.jpg", "query": "?shot=title&seed=7", "size": "1280x800" },
-  { "name": "2-play.jpg", "query": "?shot=play&seed=7", "size": "1280x800" },
-  { "name": "3-shard.jpg", "query": "?shot=shard&seed=7", "size": "1280x800" },
-  { "name": "4-beacon.jpg", "query": "?shot=beacon&seed=7", "size": "1280x800" }
+  { "name": "1-tide.jpg", "query": "?shot=tide&seed=7", "size": "1280x800", "wait": 250 },
+  { "name": "2-title.jpg", "query": "?shot=title&seed=7", "size": "1280x800", "wait": 150 },
+  { "name": "3-dig.jpg", "query": "?shot=dig&seed=7", "size": "1280x800", "wait": 250 },
+  { "name": "4-win.jpg", "query": "?shot=win&seed=7", "size": "1280x800", "wait": 400 }
 ]

@@ -1,6 +1,10 @@
-// Input is collected here and handed to the loop one frame at a time. Look and click are consumed
-// with take* methods, held keys are read as state; the module keeps no game state of its own, so
-// the same code can be driven by the real keyboard or by a scripted frame.
+// Input is collected here and handed to the loop one frame at a time. Look and the one-shot actions
+// (craft, charm, restart, mute) are consumed with take* methods; held keys and held mouse buttons are
+// read as state. The module keeps no game state of its own, so the same code can be driven by the
+// real keyboard or by a scripted frame.
+//
+// Breaking and placing are held, not tapped: a pit is dug by keeping the button down, which matters
+// when the tide is a minute away.
 
 const MOVE_KEYS = {
   forward: ['KeyW', 'ArrowUp'],
@@ -8,6 +12,8 @@ const MOVE_KEYS = {
   left: ['KeyA', 'ArrowLeft'],
   right: ['KeyD', 'ArrowRight'],
   jump: ['Space'],
+  raise: ['KeyF'],
+  sprint: ['ShiftLeft', 'ShiftRight'],
 };
 
 const SLOT_COUNT = 6;
@@ -17,9 +23,12 @@ export function createInput(canvas) {
   const cleanups = [];
   let lookX = 0;
   let lookY = 0;
-  let breakQueued = false;
-  let placeQueued = false;
+  let breakHeld = false;
+  let placeHeld = false;
   let slotQueued = -1;
+  let currentSlot = 0;
+  let craftQueued = null;
+  let charmQueued = false;
   let restartQueued = false;
   let muteQueued = false;
   let locked = false;
@@ -31,28 +40,44 @@ export function createInput(canvas) {
 
   const isHeld = (codes) => codes.some((code) => held.has(code));
 
+  function releaseMouse() {
+    breakHeld = false;
+    placeHeld = false;
+  }
+
   on(window, 'keydown', (event) => {
-    if (event.code === 'Space') event.preventDefault();
+    if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault();
     held.add(event.code);
+    if (event.repeat) return;
     if (event.code === 'KeyR') restartQueued = true;
     if (event.code === 'KeyM') muteQueued = true;
+    if (event.code === 'KeyZ') craftQueued = 'sunstone';
+    if (event.code === 'KeyX') craftQueued = 'charm';
+    if (event.code === 'KeyT') charmQueued = true;
     const digit = /^Digit([1-6])$/.exec(event.code);
-    if (digit) slotQueued = Number(digit[1]) - 1;
+    if (digit) {
+      currentSlot = Number(digit[1]) - 1;
+      slotQueued = currentSlot;
+    }
   });
 
   on(window, 'keyup', (event) => {
     held.delete(event.code);
   });
 
-  on(window, 'blur', () => held.clear());
+  on(window, 'blur', () => {
+    held.clear();
+    releaseMouse();
+  });
 
   on(canvas, 'mousedown', (event) => {
     if (!locked) return;
-    if (event.button === 0) breakQueued = true;
-    if (event.button === 2) placeQueued = true;
+    if (event.button === 0) breakHeld = true;
+    if (event.button === 2) placeHeld = true;
   });
 
-  on(canvas, 'contextmenu', (event) => event.preventDefault());
+  on(window, 'mouseup', releaseMouse);
+  on(window, 'contextmenu', (event) => event.preventDefault());
 
   on(window, 'mousemove', (event) => {
     if (!locked) return;
@@ -64,14 +89,15 @@ export function createInput(canvas) {
     if (!locked) return;
     const direction = Math.sign(event.deltaY);
     if (direction !== 0) {
-      const base = slotQueued < 0 ? 0 : slotQueued;
-      slotQueued = (base + direction + SLOT_COUNT) % SLOT_COUNT;
+      currentSlot = (currentSlot + direction + SLOT_COUNT) % SLOT_COUNT;
+      slotQueued = currentSlot;
     }
     event.preventDefault();
   }, { passive: false });
 
   on(document, 'pointerlockchange', () => {
     locked = document.pointerLockElement === canvas;
+    if (!locked) releaseMouse();
   });
 
   return {
@@ -83,7 +109,11 @@ export function createInput(canvas) {
       return locked;
     },
     lock() {
-      if (!locked && canvas.requestPointerLock) canvas.requestPointerLock();
+      if (locked || !canvas.requestPointerLock) return;
+      // Chrome returns a promise here and rejects it if the canvas is not ready yet; a rejected lock
+      // is not a game error, so it is caught rather than left as an unhandled rejection.
+      const request = canvas.requestPointerLock();
+      if (request && typeof request.catch === 'function') request.catch(() => {});
     },
     unlock() {
       if (document.pointerLockElement === canvas) document.exitPointerLock();
@@ -97,25 +127,38 @@ export function createInput(canvas) {
     jump() {
       return isHeld(MOVE_KEYS.jump);
     },
+    sprint() {
+      return isHeld(MOVE_KEYS.sprint);
+    },
+    raise() {
+      return isHeld(MOVE_KEYS.raise);
+    },
+    /** True while a bound mouse button is down; the game applies its own repeat rate. */
+    get breaking() {
+      return breakHeld;
+    },
+    get placing() {
+      return placeHeld;
+    },
     takeLook() {
       const look = { x: lookX, y: lookY };
       lookX = 0;
       lookY = 0;
       return look;
     },
-    takeBreak() {
-      const value = breakQueued;
-      breakQueued = false;
-      return value;
-    },
-    takePlace() {
-      const value = placeQueued;
-      placeQueued = false;
-      return value;
-    },
     takeSlot() {
       const value = slotQueued;
       slotQueued = -1;
+      return value;
+    },
+    takeCraft() {
+      const value = craftQueued;
+      craftQueued = null;
+      return value;
+    },
+    takeCharm() {
+      const value = charmQueued;
+      charmQueued = false;
       return value;
     },
     takeRestart() {

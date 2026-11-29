@@ -1,10 +1,30 @@
-// The four deterministic stills behind ?shot=title|play|shard|beacon&seed=7. Each scene starts from
-// the real seeded island, applies real state (layers genuinely melted, blocks genuinely placed) and
-// only then places the camera, so a screenshot is always a frame the game itself could produce.
+// The four deterministic stills behind ?shot=title|dig|tide|win&seed=7. Each scene starts from the
+// real seeded island, applies real state (layers genuinely drowned, blocks genuinely placed, the win
+// genuinely triggered) and only then places the camera, so a screenshot is always a frame the game
+// itself could produce.
+//
+//   1-tide   the cover: the sea has climbed seven layers, a Sunstone tower and a pillar stand in it
+//   2-title  the title screen over the untouched island
+//   3-dig    the opening move: a pit with Sunshards in its wall and the tide clock counting down
+//   4-win    the Beacon touched with six shards, end screen and score on show
+//
+// The names here are the query values; shots.json maps them to the four files in screenshots/.
 
 import { CLOUDWOOD, CRAGSTONE, LEAFPUFF, LOAM, MEADOW, SUNSHARD, SUNSTONE } from './blocks.js';
 import { MODE_TITLE } from './game.js';
 import { EYE_HEIGHT } from './player.js';
+
+const IDLE = {
+  look: { x: 0, y: 0 },
+  move: { forward: 0, strafe: 0 },
+  jump: false,
+  break: false,
+  place: false,
+  raise: false,
+  slot: -1,
+  craft: null,
+  charm: false,
+};
 
 /** Point the camera through the player's eyes. */
 export function aimCamera(camera, player) {
@@ -24,6 +44,12 @@ function meltLayers(game, layers) {
 
 function pillar(world, x, z, from, to, type) {
   for (let y = from; y <= to; y += 1) put(world, x, y, z, type);
+}
+
+function slab(world, cx, cz, y, radius, type) {
+  for (let ox = -radius; ox <= radius; ox += 1) {
+    for (let oz = -radius; oz <= radius; oz += 1) put(world, cx + ox, y, cz + oz, type);
+  }
 }
 
 function yawTo(fromX, fromZ, toX, toZ) {
@@ -52,133 +78,171 @@ export function stageShot(name, game) {
   game.reset(true);
   render.clearEffects();
 
-  if (name !== 'play' && name !== 'shard' && name !== 'beacon') {
-    // Title: a three-quarter view of the untouched island.
+  if (name === 'title') {
+    // Title: a three-quarter view of the untouched island, with the Beacon waiting overhead. The
+    // island sits right of centre so the card's text has its own half of the frame.
     game.showGame(MODE_TITLE);
+    game.forceTide(0, 6);
     const camera = render.camera;
     camera.rotation.order = 'YXZ';
-    camera.position.set(40, 15, 46);
-    camera.lookAt(world.size * 0.5 - 1, 7, world.size * 0.5 - 3);
-    return;
-  }
-
-  if (name === 'play') {
-    meltLayers(game, 5);
-    const cx = 18;
-    const cz = 12;
-    const base = world.topAt(cx, cz);
-
-    // A stepped worksite: a broad Sunstone footing, a slender shaft, a Meadow deck and a Leafpuff
-    // crown, plus a half-built second pillar nearby.
-    for (let y = base + 1; y <= base + 4; y += 1) {
-      for (let ox = -1; ox <= 1; ox += 1) {
-        for (let oz = -1; oz <= 1; oz += 1) put(world, cx + ox, y, cz + oz, SUNSTONE);
-      }
-    }
-    pillar(world, cx, cz, base + 5, base + 8, SUNSTONE);
-    for (let ox = -1; ox <= 1; ox += 1) {
-      for (let oz = -1; oz <= 1; oz += 1) put(world, cx + ox, base + 9, cz + oz, MEADOW);
-    }
-    put(world, cx, base + 10, cz, LEAFPUFF);
-
-    const secondZ = cz + 4;
-    const secondGround = groundAt(world, cx + 6, secondZ);
-    pillar(world, cx + 6, secondZ, secondGround + 1, secondGround + 2, SUNSTONE);
-
-    // Stand on a scaffold five blocks up and a good way back, so tower and sea share the frame.
-    const px = cx - 8;
-    const pz = cz + 15;
-    const pad = groundAt(world, px, pz);
-    pillar(world, px, pz, pad + 1, pad + 5, SUNSTONE);
-    player.x = px + 0.5;
-    player.z = pz + 0.5;
-    player.y = pad + 6.02;
-    player.yaw = yawTo(px + 0.5, pz + 0.5, cx + 1.5, cz + 0.5);
-    player.pitch = 0.06;
-
-    game.forceTide(5, 5 * 45 + 12);
-    game.setShards(3);
-    render.markDirty();
-    aimCamera(render.camera, player);
+    camera.position.set(38, 16, 48);
+    camera.lookAt(world.size * 0.5 + 9, 6.5, world.size * 0.5 - 1);
     game.paint();
     return;
   }
 
-  if (name === 'shard') {
-    // A hand-dug pit four layers into the crown, with Sunshards still at the bottom and the tide's
-    // sheet already seeping across the floor.
-    const sx = 18;
-    const sz = 11;
+  if (name === 'dig') {
+    // The opening: the spawn pit dug out into a quarry, shards glowing in its floor, seven seconds on
+    // the clock. This is the mine half of the loop, with the tower it pays for at the lip.
+    const pit = world.pit;
+    const sx = pit.x;
+    const sz = pit.z;
     const surface = groundAt(world, sx, sz);
+    const floor = surface - 4;
 
-    for (let ox = -2; ox <= 2; ox += 1) {
-      for (let oz = -2; oz <= 2; oz += 1) {
-        for (let y = surface - 1; y <= surface; y += 1) put(world, sx + ox, y, sz + oz, 0);
-        put(world, sx + ox, surface - 2, sz + oz, LOAM);
-      }
-    }
-
-    // Clear trunk or canopy over the pit, then set a few loose shards in the walls and floor.
-    for (let ox = -2; ox <= 2; ox += 1) {
-      for (let oz = -2; oz <= 2; oz += 1) {
-        for (let y = surface + 1; y <= surface + 6; y += 1) {
+    // Clear the grove around the quarry so the shot is the hole, not a canopy in front of it.
+    for (let ox = -16; ox <= 16; ox += 1) {
+      for (let oz = -16; oz <= 16; oz += 1) {
+        for (let y = surface - 4; y <= surface + 18; y += 1) {
           const type = world.get(sx + ox, y, sz + oz);
           if (type === CLOUDWOOD || type === LEAFPUFF) put(world, sx + ox, y, sz + oz, 0);
         }
       }
     }
-    put(world, sx + 2, surface - 1, sz + 2, CRAGSTONE);
-    put(world, sx, surface - 1, sz, SUNSHARD);
-    put(world, sx - 2, surface - 1, sz - 1, SUNSHARD);
-    put(world, sx + 1, surface - 1, sz - 2, CRAGSTONE);
 
-    const glow = new THREE.PointLight(0xffb042, 0.35, 9, 2);
-    glow.position.set(sx + 0.5, surface - 0.9, sz + 0.5);
+    for (let ox = -3; ox <= 3; ox += 1) {
+      for (let oz = -3; oz <= 3; oz += 1) {
+        const corner = Math.abs(ox) === 3 && Math.abs(oz) === 3;
+        if (corner) continue;
+        for (let y = floor + 1; y <= surface + 5; y += 1) put(world, sx + ox, y, sz + oz, 0);
+        put(world, sx + ox, floor, sz + oz, CRAGSTONE);
+      }
+    }
+    // A step of loam left standing in one corner, so the quarry reads as dug, not cut.
+    for (let ox = 1; ox <= 3; ox += 1) {
+      for (let oz = 1; oz <= 3; oz += 1) put(world, sx + ox, floor + 1, sz + oz, LOAM);
+    }
+    put(world, sx - 2, floor, sz - 2, SUNSHARD);
+    put(world, sx, floor, sz - 3, SUNSHARD);
+    put(world, sx - 3, floor + 1, sz + 1, SUNSHARD);
+    put(world, sx + 2, floor, sz - 1, SUNSHARD);
+
+    // The start of the tower the last shard paid for, set well back across the quarry.
+    pillar(world, sx - 6, sz - 6, surface + 1, surface + 5, SUNSTONE);
+    slab(world, sx - 6, sz - 6, surface + 6, 1, MEADOW);
+    put(world, sx - 6, surface + 7, sz - 6, LEAFPUFF);
+    put(world, sx - 7, surface + 7, sz - 6, SUNSTONE);
+
+    // Torchlight in the pit, so the shards read as treasure underground.
+    const glow = new THREE.PointLight(0xffb347, 1.2, 14, 2);
+    glow.position.set(sx + 0.5, floor + 1.6, sz + 0.5);
     render.scene.add(glow);
 
-    const px = sx + 4.2;
-    const pz = sz + 4.2;
-    standOn(world, player, px, pz);
+    // Stand on the Sunstone the quarry paid for, above every canopy, looking down into the hole.
+    const deckX = sx + 5;
+    const deckZ = sz + 5;
+    pillar(world, deckX, deckZ, surface + 1, surface + 7, SUNSTONE);
+    const px = deckX + 0.5;
+    const pz = deckZ + 0.5;
+    player.x = px;
+    player.z = pz;
+    player.y = surface + 8.04;
     player.yaw = yawTo(px, pz, sx + 0.5, sz + 0.5);
-    player.pitch = -0.58;
+    player.pitch = -0.66;
 
-    const tideHeight = Math.max(0, surface - 1);
-    // Eight seconds out: the amber ten-second pulse is lit, but the red five-second warning is not.
-    game.forceTide(tideHeight, (tideHeight + 1) * 45 - 8);
-    game.setShards(2);
+    const tideHeight = Math.max(0, surface - 6);
+    // Seven seconds out: the amber ten-second pulse is lit, the red five-second warning is not.
+    game.forceTide(tideHeight, (tideHeight + 1) * 45 - 7);
+    game.setShards(1);
+    game.toast('Sunshards in the rock — dig before the tide', 'good');
     render.markDirty();
     aimCamera(render.camera, player);
     game.paint();
     return;
   }
 
-  // Beacon: four layers gone, a Sunstone spire and a gold bridge out toward the crystal.
-  meltLayers(game, 4);
-  const cx = 18;
-  const cz = 18;
-  const base = groundAt(world, cx, cz);
-
-  for (let ox = -1; ox <= 1; ox += 1) {
-    for (let oz = -1; oz <= 1; oz += 1) {
-      for (let y = base + 1; y <= base + 2; y += 1) put(world, cx + ox, y, cz + oz, SUNSTONE);
+  if (name === 'win') {
+    // Beacon: touch it with six shards, on a Sunstone bridge above the risen sea.
+    meltLayers(game, 5);
+    const cx = 18;
+    const cz = 18;
+    const base = groundAt(world, cx, cz);
+    slab(world, cx, cz, base + 1, 1, SUNSTONE);
+    slab(world, cx, cz, base + 2, 1, SUNSTONE);
+    pillar(world, cx, cz, base + 3, 27, SUNSTONE);
+    for (let ox = 1; ox <= 9; ox += 1) {
+      for (let oz = -1; oz <= 1; oz += 1) put(world, cx + ox, 27, cz + oz, SUNSTONE);
     }
+    for (let oz = 1; oz <= 2; oz += 1) put(world, cx + 5, 28, cz + oz, MEADOW);
+
+    player.x = cx + 2.2;
+    player.z = cz + 0.5;
+    player.y = 28.02;
+    player.yaw = yawTo(player.x, player.z, cx + 0.3, cz + 0.5);
+    player.pitch = 0.02;
+
+    game.forceTide(5, 5 * 45 + 6);
+    game.setShards(6);
+    game.setCharms(1);
+    render.markDirty();
+    // One real frame at the crystal with six shards: this is the win the rules give, end screen and all.
+    game.update(0, IDLE);
+
+    // Then stand back along the bridge for the still: the lit Beacon sits in the left of the frame,
+    // clear of the end card, with the bridge and the sea below it.
+    const camera = render.camera;
+    camera.rotation.order = 'YXZ';
+    camera.position.set(cx + 14, 31.4, cz + 2.5);
+    camera.lookAt(cx + 2, 25.5, cz + 10.5);
+    game.paint();
+    return;
   }
-  pillar(world, cx, cz, base + 3, 26, SUNSTONE);
 
-  for (let ox = 1; ox <= 12; ox += 1) {
-    for (let oz = -1; oz <= 1; oz += 1) put(world, cx + ox, 26, cz + oz, SUNSTONE);
-  }
-  for (let oz = 1; oz <= 2; oz += 1) put(world, cx + 4, 27, cz + oz, MEADOW);
+  // The cover: the sea has climbed five layers, so the whole lower half of the island is painted
+  // deep water and its rim is gone. A Sunstone tower and a half-built bridge stand above it: the
+  // whole argument of the game in one frame.
+  meltLayers(game, 5);
+  const tx = 22;
+  const tz = 14;
+  const base = groundAt(world, tx, tz) + 1;
 
-  player.x = cx + 12.5;
-  player.z = cz + 0.5;
-  player.y = 27.02;
-  player.yaw = yawTo(player.x, player.z, cx + 0.5, cz + 0.5);
-  player.pitch = -0.02;
+  slab(world, tx, tz, base, 1, SUNSTONE);
+  pillar(world, tx, tz, base + 1, base + 6, SUNSTONE);
+  slab(world, tx, tz, base + 7, 1, MEADOW);
+  put(world, tx, base + 7, tz, CLOUDWOOD);
+  put(world, tx, base + 8, tz, LEAFPUFF);
+  put(world, tx + 1, base + 8, tz, LEAFPUFF);
+  put(world, tx - 1, base + 8, tz, LEAFPUFF);
 
-  game.forceTide(4, 4 * 45 + 20);
-  game.setShards(6);
+  // A half-built bridge heading for the Beacon, its last blocks still Meadow and Loam.
+  for (let ox = 2; ox <= 7; ox += 1) put(world, tx + ox, base + 7, tz, ox <= 4 ? SUNSTONE : MEADOW);
+  put(world, tx + 7, base + 8, tz, LOAM);
+  put(world, tx + 6, base + 7, tz + 1, SUNSTONE);
+
+  // A second, thinner Sunstone shaft out on the drowned rim: what holds when the rock does not.
+  const sx2 = 11;
+  const sz2 = 25;
+  pillar(world, sx2, sz2, 1, 9, SUNSTONE);
+  put(world, sx2, 10, sz2, LEAFPUFF);
+
+  player.x = tx + 3.5;
+  player.z = tz + 0.5;
+  player.y = base + 8.06;
+  player.yaw = yawTo(player.x, player.z, tx - 2, tz - 6);
+  player.pitch = 0.0;
+
+  game.forceTide(5, 5 * 45 + 33);
+  game.setShards(4);
+  game.setCharms(1);
   render.markDirty();
-  aimCamera(render.camera, player);
+
+  // A three-quarter view close enough that the waterline reads as a hard colour line across the
+  // rock, and high enough that the drowned rim and the open sea are in the same frame.
+  // Low and close to the water, so the drowned flank of the island reads as the sea's high-water
+  // mark rather than as a shadow.
+  const camera = render.camera;
+  camera.rotation.order = 'YXZ';
+  camera.position.set(33.5, 9.6, 39);
+  camera.lookAt(17, 10.5, 17);
   game.paint();
 }

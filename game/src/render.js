@@ -1,7 +1,10 @@
-// Everything the player sees in 3D: the gradient sky, the fog, the sun, the glowing sea, the tide's
-// waterline, the Beacon and the island. The island is rebuilt into one merged mesh per block type
-// whenever an edit marks it dirty, keeping only the faces that touch air. For a 36x36 island that is
-// a few thousand quads, cheap enough to regenerate on demand and simple enough to stay honest.
+// Everything the player sees in 3D: the gradient sky, the fog, the sun, the glowing sea, the tide
+// climbing the island, the Beacon and the island itself. The island is rebuilt into one merged mesh
+// per block type whenever an edit marks it dirty, keeping only the faces that touch air. For a 36x36
+// island that is a few thousand quads, cheap enough to regenerate on demand.
+//
+// The sea is the twist's face: it is a real surface whose height follows the tide, so every rise is
+// visible from anywhere on the island, and standing under it turns the whole frame to deep water.
 
 import { AIR, BLOCK_TYPES, LEAFPUFF, SUNSHARD, SUNSTONE } from './blocks.js';
 import { MAX_Y, SEA_LEVEL, SIZE } from './world.js';
@@ -9,6 +12,14 @@ import { MAX_Y, SEA_LEVEL, SIZE } from './world.js';
 const SKY_TOP = 0x2a4877;
 const SKY_HORIZON = 0xffcfa2;
 const FOG_COLOR = 0xffc9a2;
+const FOG_NEAR = 95;
+const FOG_FAR = 380;
+
+const DEEP_COLOR = 0x07333f;
+const DEEP_FOG = 0x0b4b5a;
+
+const SEA_LOW = 0x1a7e99;
+const SEA_HIGH = 0x11687f;
 
 const BEACON = { x: SIZE / 2, y: 30, z: SIZE / 2 };
 
@@ -28,7 +39,7 @@ export function createRender(canvas, world) {
   renderer.setClearColor(FOG_COLOR);
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.Fog(FOG_COLOR, 95, 380);
+  scene.fog = new THREE.Fog(FOG_COLOR, FOG_NEAR, FOG_FAR);
 
   const camera = new THREE.PerspectiveCamera(74, 1, 0.08, 900);
 
@@ -74,58 +85,52 @@ export function createRender(canvas, world) {
   scene.add(rimLight);
 
   // --- The sea ----------------------------------------------------------------------------------
-  // Two rolling planes: an opaque teal base and an additive glow sheet above it. Displacing the
-  // vertices each frame is cheaper than any shader plumbing for a scene this simple.
+  // An opaque teal sheet and an additive glow sheet above it. Both sit at the tide's height: the sea
+  // rises with the clock. They are double-sided, so a player who falls in sees the water above them.
   const seaGeometry = new THREE.PlaneGeometry(900, 900, 72, 72);
   seaGeometry.rotateX(-Math.PI / 2);
   const seaRest = Float32Array.from(seaGeometry.attributes.position.array);
-  const sea = new THREE.Mesh(seaGeometry, new THREE.MeshBasicMaterial({ color: 0x1a7e99 }));
-  sea.position.y = SEA_LEVEL;
+  const seaMaterial = new THREE.MeshBasicMaterial({ color: SEA_LOW, side: THREE.DoubleSide });
+  const sea = new THREE.Mesh(seaGeometry, seaMaterial);
   scene.add(sea);
 
   const glowGeometry = new THREE.PlaneGeometry(900, 900, 60, 60);
   glowGeometry.rotateX(-Math.PI / 2);
   const glowRest = Float32Array.from(glowGeometry.attributes.position.array);
-  const glow = new THREE.Mesh(
-    glowGeometry,
-    new THREE.MeshBasicMaterial({
-      color: 0x6ff0d6,
-      transparent: true,
-      opacity: 0.16,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
-  );
-  glow.position.y = SEA_LEVEL + 0.4;
+  const glowMaterial = new THREE.MeshBasicMaterial({
+    color: 0x6ff0d6,
+    transparent: true,
+    opacity: 0.16,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const glow = new THREE.Mesh(glowGeometry, glowMaterial);
   scene.add(glow);
 
-  // The waterline sheet marks the tide's current layer across the whole island.
+  // The waterline marks the height the sea has reached, across the whole island.
   const waterline = new THREE.Group();
-  const sheet = new THREE.Mesh(
-    new THREE.PlaneGeometry(SIZE + 10, SIZE + 10),
-    new THREE.MeshBasicMaterial({
-      color: 0x5fe4c8,
-      transparent: true,
-      opacity: 0.1,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
-  );
+  const sheetMaterial = new THREE.MeshBasicMaterial({
+    color: 0x5fe4c8,
+    transparent: true,
+    opacity: 0.1,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const sheet = new THREE.Mesh(new THREE.PlaneGeometry(SIZE + 10, SIZE + 10), sheetMaterial);
   sheet.rotation.x = -Math.PI / 2;
   waterline.add(sheet);
 
-  const crest = new THREE.Mesh(
-    new THREE.RingGeometry(SIZE * 0.5, SIZE * 0.5 + 1.1, 64),
-    new THREE.MeshBasicMaterial({
-      color: 0xa9ffee,
-      transparent: true,
-      opacity: 0.38,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
-  );
+  const crestMaterial = new THREE.MeshBasicMaterial({
+    color: 0xa9ffee,
+    transparent: true,
+    opacity: 0.38,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const crest = new THREE.Mesh(new THREE.RingGeometry(SIZE * 0.46, SIZE * 0.5 + 1.1, 72), crestMaterial);
   crest.rotation.x = -Math.PI / 2;
   crest.position.y = 0.04;
   waterline.add(crest);
@@ -142,17 +147,15 @@ export function createRender(canvas, world) {
   beacon.add(crystal);
 
   // A faint additive shell breathes around the crystal, so the Beacon reads as alive from far away.
-  const halo = new THREE.Mesh(
-    new THREE.SphereGeometry(1.55, 20, 14),
-    new THREE.MeshBasicMaterial({
-      color: 0xffc86a,
-      transparent: true,
-      opacity: 0.08,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.BackSide,
-    }),
-  );
+  const haloMaterial = new THREE.MeshBasicMaterial({
+    color: 0xffc86a,
+    transparent: true,
+    opacity: 0.08,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.BackSide,
+  });
+  const halo = new THREE.Mesh(new THREE.SphereGeometry(1.55, 20, 14), haloMaterial);
   beacon.add(halo);
 
   const ringMaterial = new THREE.MeshBasicMaterial({ color: 0xffcf72, transparent: true, opacity: 0.5 });
@@ -165,6 +168,8 @@ export function createRender(canvas, world) {
   beacon.add(beaconLight);
   beacon.position.set(BEACON.x, BEACON.y, BEACON.z);
   scene.add(beacon);
+
+  let powered = false;
 
   // --- The island -------------------------------------------------------------------------------
   const meshes = new Map();
@@ -184,8 +189,14 @@ export function createRender(canvas, world) {
   }
 
   let dirty = true;
+  let waterLevel = 0;
   const scratch = new THREE.Color();
+  const SUBMERGED = new THREE.Color(0x0a3a4e);
 
+  /**
+   * Rock below the sea is painted deep teal as the mesh is rebuilt. That tint is the whole twist made
+   * visible at a glance: the waterline is a hard colour line across the island, and it climbs.
+   */
   function rebuild() {
     const buckets = new Map();
     for (const type of meshes.keys()) buckets.set(type, { position: [], color: [], normal: [] });
@@ -194,9 +205,11 @@ export function createRender(canvas, world) {
       const bucket = buckets.get(type);
       if (!bucket) return;
       const def = BLOCK_TYPES[type];
+      const depth = waterLevel - (y + 1);
       for (const face of FACES) {
         if (world.get(x + face.dir[0], y + face.dir[1], z + face.dir[2]) !== AIR) continue;
         scratch.setHex(def[face.row]);
+        if (depth > -0.2) scratch.lerp(SUBMERGED, Math.min(0.82, 0.5 + Math.max(0, depth) * 0.1));
         const r = scratch.r * face.shade;
         const g = scratch.g * face.shade;
         const b = scratch.b * face.shade;
@@ -239,6 +252,7 @@ export function createRender(canvas, world) {
   const cubeGeometry = new THREE.BoxGeometry(1, 1, 1);
   const effects = [];
   const melts = [];
+  const splashes = [];
 
   function spawnDebris(x, y, z, color, count, power, life) {
     for (let i = 0; i < count; i += 1) {
@@ -291,6 +305,40 @@ export function createRender(canvas, world) {
     melts.push({ mesh, age: 0, life: 1.1 + Math.random() * 0.4 });
   }
 
+  /** A ring of light running out from the island at the new sea level: the rise, made legible. */
+  function riseSplash(height) {
+    const material = new THREE.MeshBasicMaterial({
+      color: 0xb4fff0,
+      transparent: true,
+      opacity: 0.5,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(SIZE * 0.34, SIZE * 0.38, 64), material);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(SIZE / 2, SEA_LEVEL + height + 0.12, SIZE / 2);
+    scene.add(ring);
+    splashes.push({ mesh: ring, age: 0, life: 1.5 });
+  }
+
+  function updateSplashes(dt) {
+    for (let i = splashes.length - 1; i >= 0; i -= 1) {
+      const splash = splashes[i];
+      splash.age += dt;
+      const t = splash.age / splash.life;
+      if (t >= 1) {
+        scene.remove(splash.mesh);
+        splash.mesh.geometry.dispose();
+        splash.mesh.material.dispose();
+        splashes.splice(i, 1);
+        continue;
+      }
+      splash.mesh.scale.setScalar(1 + t * 1.8);
+      splash.mesh.material.opacity = 0.5 * (1 - t) * (1 - t);
+    }
+  }
+
   function updateMelts(dt) {
     for (let i = melts.length - 1; i >= 0; i -= 1) {
       const melt = melts[i];
@@ -311,6 +359,7 @@ export function createRender(canvas, world) {
 
   function updateEffects(dt) {
     updateMelts(dt);
+    updateSplashes(dt);
     for (let i = effects.length - 1; i >= 0; i -= 1) {
       const fx = effects[i];
       fx.age += dt;
@@ -341,19 +390,40 @@ export function createRender(canvas, world) {
       melt.mesh.material.dispose();
     }
     melts.length = 0;
+    for (const splash of splashes) {
+      scene.remove(splash.mesh);
+      splash.mesh.geometry.dispose();
+      splash.mesh.material.dispose();
+    }
+    splashes.length = 0;
   }
 
   // --- Sea animation ----------------------------------------------------------------------------
   let seaTime = 0;
+  let seaTarget = SEA_LEVEL;
+  let seaY = SEA_LEVEL;
+  let tideWarning = false;
+  let tideHeld = false;
+
+  const seaLow = new THREE.Color(SEA_LOW);
+  const seaHigh = new THREE.Color(SEA_HIGH);
+  const mixColor = new THREE.Color();
+
   function updateSea(dt) {
     seaTime += dt;
+
+    // The sea eases up to the clock's layer: a rise reads as a swell, not a teleport.
+    const blend = Math.min(1, dt * 1.8);
+    seaY += (seaTarget - seaY) * blend;
+    if (Math.abs(seaTarget - seaY) < 0.002) seaY = seaTarget;
 
     const position = seaGeometry.attributes.position;
     const seaArray = position.array;
     for (let i = 0; i < seaArray.length; i += 3) {
       const x = seaRest[i];
       const z = seaRest[i + 2];
-      seaArray[i + 1] = Math.sin(x * 0.045 + seaTime * 0.9) * 0.34
+      seaArray[i + 1] = seaY
+        + Math.sin(x * 0.045 + seaTime * 0.9) * 0.34
         + Math.cos(z * 0.032 - seaTime * 0.7) * 0.42;
     }
     position.needsUpdate = true;
@@ -364,11 +434,47 @@ export function createRender(canvas, world) {
     for (let i = 0; i < glowArray.length; i += 3) {
       const x = glowRest[i];
       const z = glowRest[i + 2];
-      glowArray[i + 1] = Math.sin(x * 0.02 - seaTime * 0.55) * 0.7
+      glowArray[i + 1] = seaY + 0.42
+        + Math.sin(x * 0.02 - seaTime * 0.55) * 0.7
         + Math.cos(z * 0.026 + seaTime * 0.4) * 0.7;
     }
     glowPosition.needsUpdate = true;
     glow.rotation.y += dt * 0.01;
+
+    const climb = Math.min(1, Math.max(0, seaY) / 14);
+    mixColor.copy(seaLow).lerp(seaHigh, climb);
+    seaMaterial.color.copy(mixColor);
+    glowMaterial.opacity = 0.14 + climb * 0.12 + (tideHeld ? 0.1 : 0);
+
+    waterline.position.y = seaY + 0.06;
+    sheetMaterial.opacity = 0.05 + (tideWarning ? 0.09 : 0.03)
+      + (tideHeld ? 0.12 : 0)
+      + Math.sin(seaTime * 2.2) * 0.015;
+    crestMaterial.opacity = tideHeld ? 0.75 : tideWarning ? 0.7 : 0.34;
+    crestMaterial.color.setHex(tideHeld ? 0xffd27a : 0xa9ffee);
+  }
+
+  function setTideHeight(height, warning, held) {
+    seaTarget = SEA_LEVEL + Math.max(0, height);
+    tideWarning = !!warning;
+    tideHeld = !!held;
+    // A new layer means a new waterline, and the island has to be repainted to show it.
+    if (Math.abs(height - waterLevel) > 0.001) {
+      waterLevel = Math.max(0, height);
+      dirty = true;
+    }
+  }
+
+  /** Put the sea straight at its target, for a still frame. */
+  function snapSea() {
+    seaY = seaTarget;
+    updateSea(0);
+  }
+
+  /** The loop drops the pixel ratio when frames get expensive; the still below keeps it sharp. */
+  function setPixelRatio(ratio) {
+    renderer.setPixelRatio(Math.max(1, Math.min(2, ratio)));
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
   }
 
   function resize(width, height) {
@@ -377,23 +483,45 @@ export function createRender(canvas, world) {
     camera.updateProjectionMatrix();
   }
 
-  function setTideHeight(height, warning) {
-    waterline.position.y = SEA_LEVEL + height + 0.06;
-    sheet.material.opacity = 0.05 + (warning ? 0.08 : 0.03) + Math.sin(performance.now() * 0.006) * 0.015;
-    crest.material.opacity = warning ? 0.7 : 0.38;
+  /** False until the Beacon holds all six Sunshards. */
+  function setBeaconPowered(next) {
+    if (next === powered) return;
+    powered = next;
+    crystal.material.emissiveIntensity = powered ? 1.05 : 0.32;
+    crystal.material.color.setHex(powered ? 0xfff6cf : 0xc8c2ae);
+    haloMaterial.color.setHex(powered ? 0xffc86a : 0x8f9aa2);
+    ringMaterial.opacity = powered ? 0.75 : 0.18;
+    ringB.material.opacity = powered ? 0.45 : 0.1;
   }
+
+  const underwater = () => camera.position.y < seaY - 0.15;
 
   function render(elapsed) {
     if (dirty) rebuild();
+
+    const under = underwater();
+    if (under) {
+      scene.fog.color.setHex(DEEP_FOG);
+      scene.fog.near = 0.1;
+      scene.fog.far = 42;
+      renderer.setClearColor(DEEP_COLOR);
+      sky.visible = false;
+    } else {
+      scene.fog.color.setHex(FOG_COLOR);
+      scene.fog.near = FOG_NEAR;
+      scene.fog.far = FOG_FAR;
+      renderer.setClearColor(FOG_COLOR);
+      sky.visible = true;
+    }
 
     beacon.position.y = BEACON.y + Math.sin(elapsed * 1.3) * 0.35;
     crystal.rotation.y = elapsed * 0.8;
     ringA.rotation.set(elapsed * 0.6, elapsed * 0.4, 0);
     ringB.rotation.set(Math.PI / 2.5, elapsed * -0.5, elapsed * 0.3);
-    beaconLight.intensity = 2.0 + Math.sin(elapsed * 2.4) * 0.5;
+    beaconLight.intensity = (powered ? 3.4 : 1.1) + Math.sin(elapsed * 2.4) * 0.5;
     const haloPulse = Math.sin(elapsed * 1.7);
     halo.scale.setScalar(1 + haloPulse * 0.05);
-    halo.material.opacity = 0.07 + haloPulse * 0.025;
+    haloMaterial.opacity = (powered ? 0.14 : 0.05) + haloPulse * 0.025;
 
     renderer.render(scene, camera);
   }
@@ -408,14 +536,31 @@ export function createRender(canvas, world) {
       dirty = true;
     },
     rebuild,
+    setPixelRatio,
     resize,
     render,
     updateSea,
     updateEffects,
     clearEffects,
     setTideHeight,
+    snapSea,
     spawnDebris,
     spawnMelt,
+    riseSplash,
+    setBeaconPowered,
+    underwater,
+    get seaLevel() {
+      return seaY;
+    },
+    get waterLevel() {
+      return waterLevel;
+    },
+    get tideTarget() {
+      return seaTarget;
+    },
+    get powered() {
+      return powered;
+    },
     setHighlight(x, y, z) {
       if (x === null) {
         highlight.visible = false;

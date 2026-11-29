@@ -1,9 +1,12 @@
 // The island: one 36x36 slab of voxels drifting over the sea, rebuilt deterministically from a seed.
 // Everything lives in a single flat Uint8Array, and the rest of the game only ever asks this module
-// four things: what a cell holds, where the highest solid cell of a column is, which six cells hide
-// Sunshards, and how to walk the solid cells (or one horizontal layer at a time).
+// a few things: what a cell holds, where the highest solid cell of a column is, which Sunshards are
+// still alive, and how to walk the solid cells (or one horizontal layer at a time).
+//
+// A run's ten Sunshards are buried in the bottom three layers of the rock, which is exactly where the
+// tide goes first: every shard has a deadline, set by the layer it sleeps in.
 
-import { AIR, CRAGSTONE, CLOUDWOOD, LEAFPUFF, LOAM, MEADOW, SUNSHARD } from './blocks.js';
+import { AIR, CRAGSTONE, CLOUDWOOD, LEAFPUFF, LOAM, MEADOW, SHARD_COUNT, SUNSHARD } from './blocks.js';
 
 export const SIZE = 36;
 export const MAX_Y = 48;
@@ -52,8 +55,9 @@ export function createWorld(seed) {
   const heights = new Int16Array(SIZE * SIZE);
   const bases = new Int16Array(SIZE * SIZE);
   const shards = [];
-  const spawn = { x: centre + 0.5, y: 10, z: centre + 0.5 };
+  const spawn = { x: centre + 0.5, y: 10, z: centre + 0.5, yaw: Math.PI * 0.15 };
   let peak = 0;
+  let pit = { x: Math.floor(centre), z: Math.floor(centre), top: 0, depth: 0 };
 
   const offset = (x, y, z) => (y * SIZE + z) * SIZE + x;
   const inBounds = (x, y, z) => x >= 0 && z >= 0 && y >= 0 && x < SIZE && z < SIZE && y < MAX_Y;
@@ -88,7 +92,7 @@ export function createWorld(seed) {
     }
   }
 
-  /** Scatter six Sunshards through the lowest three layers of the rock, away from the rim. */
+  /** Scatter Sunshards through the lowest three layers of the rock, away from the rim. */
   function seedShards(random) {
     const candidates = [];
     for (let x = 2; x < SIZE - 2; x += 1) {
@@ -97,14 +101,18 @@ export function createWorld(seed) {
         const top = heights[z * SIZE + x];
         if (base < 0) continue;
         const last = Math.min(base + 2, top - 1);
-        for (let y = base; y <= last; y += 1) candidates.push([x, y, z]);
+        for (let y = base; y <= last; y += 1) {
+          // Keep the spawn column clear so the first second of a run is never a wall of amber.
+          if (Math.abs(x - centre) < 3 && Math.abs(z - centre) < 3) continue;
+          candidates.push([x, y, z]);
+        }
       }
     }
-    for (let placed = 0; placed < 6 && candidates.length > 0; placed += 1) {
+    for (let placed = 0; placed < SHARD_COUNT && candidates.length > 0; placed += 1) {
       const pick = Math.floor(random() * candidates.length);
       const [x, y, z] = candidates.splice(pick, 1)[0];
       set(x, y, z, SUNSHARD);
-      shards.push({ x, y, z });
+      shards.push({ x, y, z, alive: true });
     }
   }
 
@@ -130,6 +138,58 @@ export function createWorld(seed) {
       }
       set(x, crown + 1, z, LEAFPUFF);
     }
+  }
+
+  /**
+   * The opening: a shallow pit a few steps from spawn with two Sunshards set in its wall, so the
+   * first thing a new player does is mine, and the first thing they see is what the tide will take.
+   */
+  function carveStartPit() {
+    // Walk out from spawn until a column with a decent crown is found: the island's rim is only a
+    // few layers thick, and a tutorial pit needs rock under it.
+    let found = null;
+    for (let reach = 4; reach <= 11 && !found; reach += 1) {
+      for (let sx = -1; sx <= 1 && !found; sx += 1) {
+        for (let sz = -1; sz <= 1 && !found; sz += 1) {
+          const px = Math.floor(centre) + reach * sx + (sx === 0 ? reach - 2 : 0);
+          const pz = Math.floor(centre) + reach * sz + (sz === 0 ? 2 - reach : 0);
+          const top = topAt(px, pz);
+          if (top < 8 || get(px, top, pz) !== MEADOW) continue;
+          if (Math.abs(px - centre) < 5 && Math.abs(pz - centre) < 5) continue;
+          found = { px, pz, top };
+        }
+      }
+    }
+    if (!found) return;
+    const { px, pz, top } = found;
+    const floor = top - 2;
+    for (let ox = -1; ox <= 1; ox += 1) {
+      for (let oz = -1; oz <= 1; oz += 1) {
+        for (let y = floor + 1; y <= top; y += 1) set(px + ox, y, pz + oz, AIR);
+        set(px + ox, floor, pz + oz, CRAGSTONE);
+        // Clear trunks and canopies above the pit so it reads as a hole in the meadow.
+        for (let y = top + 1; y <= top + 6; y += 1) {
+          const type = get(px + ox, y, pz + oz);
+          if (type === CLOUDWOOD || type === LEAFPUFF) set(px + ox, y, pz + oz, AIR);
+        }
+      }
+    }
+    // Two shards in the pit's walls, one block under the old surface.
+    const pockets = [[px - 2, floor + 1, pz], [px, floor + 1, pz + 2]];
+    for (const [x, y, z] of pockets) {
+      set(x, y, z, SUNSHARD);
+      shards.push({ x, y, z, alive: true });
+    }
+    // Clear the trunks and canopies around the pit too: the opening view should be the hole, not bark.
+    for (let ox = -4; ox <= 4; ox += 1) {
+      for (let oz = -4; oz <= 4; oz += 1) {
+        for (let y = top + 1; y <= top + 8; y += 1) {
+          const type = get(px + ox, y, pz + oz);
+          if (type === CLOUDWOOD || type === LEAFPUFF) set(px + ox, y, pz + oz, AIR);
+        }
+      }
+    }
+    pit = { x: px, z: pz, top, depth: 2 };
   }
 
   /** Rebuild the whole island from the seed. Every call produces exactly the same world. */
@@ -171,26 +231,37 @@ export function createWorld(seed) {
 
     seedShards(random);
     plantGroves(random);
+    carveStartPit();
 
     spawn.x = centre + 0.5;
     spawn.z = centre + 0.5;
     spawn.y = topAt(Math.floor(centre), Math.floor(centre)) + 1.2;
-    return { peak, shards: shards.slice() };
+    // Face the spawn pit on the first frame: the opening move is already in front of the player.
+    spawn.yaw = Math.atan2(-(pit.x + 0.5 - spawn.x), -(pit.z + 0.5 - spawn.z)) + 0.5;
+    return { peak, shards };
   }
 
-  const first = generate();
+  generate();
 
   return {
     size: SIZE,
     seed,
     spawn,
-    shards: first.shards,
+    // The live list: reset() refills this same array, so a shard marked drowned stays drowned.
+    shards,
     peak,
     get,
     set,
     topAt,
+    get pit() {
+      return pit;
+    },
     solid(x, y, z) {
       return get(x, y, z) !== AIR;
+    },
+    /** Sunshards still waiting in the rock. */
+    aliveShards() {
+      return shards.filter((shard) => shard.alive).length;
     },
     reset() {
       const info = generate();

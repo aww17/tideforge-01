@@ -2,6 +2,10 @@
 // and casts a ray from the camera so that breaking and placing land on the block under the
 // crosshair. The body is a simple axis-aligned box; collision moves it one axis at a time in small
 // steps so it can never tunnel through a block.
+//
+// Two extras carry the twist: `playerFits` lets the build-up move check headroom before it stacks a
+// block under the player's feet, and `submerged` reports how deep the body is under the sea surface
+// so a run can end the moment the tide closes over it.
 
 import { AIR } from './blocks.js';
 
@@ -12,10 +16,12 @@ export const EYE_HEIGHT = 1.62;
 const GRAVITY = 26;
 const JUMP_SPEED = 8.2;
 const WALK_SPEED = 4.8;
+const SPRINT_SCALE = 1.45;
 const ACCELERATION = 14;
 const MOVE_STEP = 0.2;
+// A jump still fires this long after the feet leave the ground, so a step off a ledge does not eat it.
+const COYOTE = 0.09;
 
-const SPAWN_YAW = Math.PI * 0.15;
 const SPAWN_PITCH = -0.12;
 
 export function createPlayer(spawn) {
@@ -26,9 +32,10 @@ export function createPlayer(spawn) {
     vx: 0,
     vy: 0,
     vz: 0,
-    yaw: SPAWN_YAW,
+    yaw: spawn.yaw ?? Math.PI * 0.15,
     pitch: SPAWN_PITCH,
     onGround: false,
+    coyote: 0,
   };
 }
 
@@ -39,9 +46,10 @@ export function respawn(player, spawn) {
   player.vx = 0;
   player.vy = 0;
   player.vz = 0;
-  player.yaw = SPAWN_YAW;
+  player.yaw = spawn.yaw ?? Math.PI * 0.15;
   player.pitch = SPAWN_PITCH;
   player.onGround = false;
+  player.coyote = 0;
 }
 
 /** Whether the player's box, placed at (x, y, z), overlaps any solid cell. */
@@ -60,6 +68,11 @@ function boxOverlaps(world, x, y, z) {
     }
   }
   return false;
+}
+
+/** True when the player's box would fit at (x, y, z) with nothing in the way. */
+export function playerFits(world, x, y, z) {
+  return !boxOverlaps(world, x, y, z);
 }
 
 /** True when a block may be placed at (x, y, z): the cell is empty and the player is not in it. */
@@ -111,7 +124,7 @@ function slideAxis(world, player, axis, amount) {
  * One frame of walking. `move` is {forward, strafe} each in -1..1, `jump` whether the key is held.
  * The player object is updated in place.
  */
-export function stepPlayer(world, player, dt, move, jump) {
+export function stepPlayer(world, player, dt, move, jump, sprint = false) {
   const sin = Math.sin(player.yaw);
   const cos = Math.cos(player.yaw);
   let wishX = -sin * move.forward + cos * move.strafe;
@@ -122,14 +135,17 @@ export function stepPlayer(world, player, dt, move, jump) {
     wishZ /= length;
   }
 
+  const speed = WALK_SPEED * (sprint ? SPRINT_SCALE : 1);
   const blend = Math.min(1, ACCELERATION * dt);
-  player.vx += (wishX * WALK_SPEED - player.vx) * blend;
-  player.vz += (wishZ * WALK_SPEED - player.vz) * blend;
+  player.vx += (wishX * speed - player.vx) * blend;
+  player.vz += (wishZ * speed - player.vz) * blend;
 
   player.vy -= GRAVITY * dt;
-  if (jump && player.onGround) {
+  player.coyote = player.onGround ? COYOTE : Math.max(0, (player.coyote ?? 0) - dt);
+  if (jump && (player.onGround || player.coyote > 0)) {
     player.vy = JUMP_SPEED;
     player.onGround = false;
+    player.coyote = 0;
   }
 
   player.onGround = false;
@@ -139,6 +155,7 @@ export function stepPlayer(world, player, dt, move, jump) {
 
   // A final floor keeps a falling walker from drifting forever below the sea.
   if (player.y < -12) player.y = -12;
+  player.vy = Math.max(-60, Math.min(60, player.vy));
 }
 
 /** The camera's position: the walker's eyes. */

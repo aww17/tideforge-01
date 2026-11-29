@@ -1,6 +1,9 @@
 // Boot and the one loop. It reads the URL for a seed (or a screenshot scene), builds the world and
 // the renderer, then either paints a staged still and raises window.__shotReady, or runs the game:
 // collect input, advance the game, aim the camera, paint the frame.
+//
+// The loop is also where the sea is felt rather than read: the renderer's waterline is fed by the
+// tide each frame, and a submerged camera tells the HUD to tint the whole screen.
 
 import { createAudio } from './audio.js';
 import { MODE_LOST, MODE_PLAY, MODE_TITLE, MODE_WON, createGame } from './game.js';
@@ -24,7 +27,7 @@ const hud = createHud();
 const game = createGame({ world, render, audio, hud });
 
 // A handle for the console and the build's checks. The game itself never reads it.
-window.__tideforge = { game, world, render, seed };
+window.__tideforge = { game, world, render, seed, audio, hud };
 
 function fit() {
   render.resize(window.innerWidth, window.innerHeight);
@@ -38,6 +41,7 @@ function runShot(name) {
   function paint() {
     render.camera.updateMatrixWorld();
     render.updateSea(0);
+    render.updateEffects(0);
     render.render(0);
     painted += 1;
     if (painted < 3) requestAnimationFrame(paint);
@@ -77,6 +81,17 @@ function runGame() {
 
   let last = performance.now();
   let clock = 0;
+  let fpsClock = 0;
+  let fpsFrames = 0;
+  let slowFrames = 0;
+  let pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+  const stats = { fps: 0, pixelRatio };
+  window.__tideforge.stats = stats;
+
+  // A tab that comes back from the background must not deliver one enormous delta frame.
+  document.addEventListener('visibilitychange', () => {
+    last = performance.now();
+  });
 
   function frame(now) {
     requestAnimationFrame(frame);
@@ -87,8 +102,8 @@ function runGame() {
     const mode = game.run.mode;
     const look = input.takeLook();
     const slot = input.takeSlot();
-    const breaking = input.takeBreak();
-    const placing = input.takePlace();
+    const craft = input.takeCraft();
+    const charm = input.takeCharm();
     if (input.takeMute()) hud.setMuted(audio.toggleMute());
     if (input.takeRestart() && (mode === MODE_WON || mode === MODE_LOST)) begin();
 
@@ -101,9 +116,33 @@ function runGame() {
         slot,
         move: input.move(),
         jump: input.jump(),
-        break: breaking,
-        place: placing,
+        break: input.breaking,
+        place: input.placing,
+        sprint: input.sprint(),
+        raise: input.raise(),
+        craft,
+        charm,
       });
+    }
+
+    // A cheap frame meter for the checks: no work when nobody is reading it.
+    fpsFrames += 1;
+    fpsClock += dt;
+    if (fpsClock >= 1) {
+      stats.fps = Math.round(fpsFrames / fpsClock);
+      fpsFrames = 0;
+      fpsClock = 0;
+    }
+
+    // Cheap insurance against a slow machine: after two seconds of long frames, render fewer pixels
+    // rather than fewer frames. It never goes below 1:1, and it recovers the ratio on a fast machine
+    // only by restarting the game, which is the right trade for a 45-second clock.
+    slowFrames = dt > 1 / 40 ? slowFrames + 1 : Math.max(0, slowFrames - 2);
+    if (slowFrames > 120 && pixelRatio > 1) {
+      pixelRatio = Math.max(1, pixelRatio - 0.5);
+      render.setPixelRatio(pixelRatio);
+      stats.pixelRatio = pixelRatio;
+      slowFrames = 0;
     }
 
     const camera = render.camera;
@@ -125,6 +164,7 @@ function runGame() {
     render.updateSea(dt);
     render.updateEffects(dt);
     render.render(clock);
+    hud.setUnderwater(render.underwater());
   }
 
   requestAnimationFrame(frame);
