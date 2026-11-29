@@ -1,12 +1,14 @@
-// The seven materials Tideforge is made of. There are no textures: each block carries a top, side
+// The eight materials Tideforge is made of. There are no textures: each block carries a top, side
 // and bottom colour, painted into the mesh as vertex colours, so a block reads as lit from above
 // without a single image file. Sunshard and Sunstone add a little emissive glow of their own.
 //
-// Two of them behave differently from the rest:
+// Three of them behave differently from the rest:
 //   Sunstone  the only block the tide cannot take. Any block you place above the waterline
 //             hardens into it, and the forge makes more out of Cragstone and Loam.
+//   Anchor    a forged block that holds its whole column for one rise, then is spent. It is the
+//             one thing a player can spend to stop the sea taking a tower's footing.
 //   Sunshard  a run's objective, never a building material. A stage wants a full set of them.
-//
+
 // It also owns the stage table below: the one place that says how much harder each stage is.
 
 export const AIR = 0;
@@ -18,6 +20,7 @@ export const CLOUDWOOD = 5;
 export const LEAFPUFF = 6;
 export const SUNSTONE = 7;
 export const DROWNED = 8;
+export const ANCHOR = 9;
 
 /** Indexed by block id, so BLOCK_TYPES[type] is the definition and AIR has none. */
 export const BLOCK_TYPES = [
@@ -30,13 +33,14 @@ export const BLOCK_TYPES = [
   { id: LEAFPUFF, name: 'Leafpuff', top: 0x4ec9a4, side: 0x35a98a, bottom: 0x268870, glow: 0.06 },
   { id: SUNSTONE, name: 'Sunstone', top: 0xf7d070, side: 0xeab13d, bottom: 0xc9902a, glow: 0.4 },
   { id: DROWNED, name: 'Drowned Rock', top: 0x24505e, side: 0x1b4050, bottom: 0x142f3d, glow: 0 },
+  { id: ANCHOR, name: 'Anchor', top: 0x8fa2a9, side: 0x5d7078, bottom: 0x3d4d56, glow: 0.14 },
 ];
 
 /**
- * Slots 1-6 of the hotbar. Sunstone is the last one and it starts empty: it is forged, not mined,
- * and it is the only block that holds when the sea reaches it from below.
+ * Slots 1-7 of the hotbar. Sunstone and Anchor start empty: both are forged, not mined. Sunstone is
+ * the block the tide cannot take, and the Anchor holds a whole column for a single rise.
  */
-export const PLACEABLE = [MEADOW, LOAM, CRAGSTONE, CLOUDWOOD, LEAFPUFF, SUNSTONE];
+export const PLACEABLE = [MEADOW, LOAM, CRAGSTONE, CLOUDWOOD, LEAFPUFF, SUNSTONE, ANCHOR];
 
 /** Stage 1's numbers. From stage 2 on, `stagePlan` is the source of truth. */
 export const SHARD_GOAL = 6;
@@ -93,6 +97,14 @@ export const RECIPES = [
     cost: [[LOAM, 4], [CLOUDWOOD, 2]],
     gives: { charm: 1 },
   },
+  {
+    id: 'anchor',
+    key: 'A',
+    name: 'Anchor',
+    blurb: 'holds one column for a rise',
+    cost: [[CRAGSTONE, 2], [LOAM, 2]],
+    gives: { type: ANCHOR, count: 1 },
+  },
 ];
 
 export const CHARM_SECONDS = 20;
@@ -110,9 +122,11 @@ export function tideProof(type) {
 /**
  * What a block becomes when it is placed: above the current waterline it hardens into Sunstone,
  * which the tide cannot melt; at or below the waterline it stays what it was, and the next rise
- * will take it.
+ * will take it. An Anchor is the exception: it stays an Anchor so its column can be spared, because
+ * hardening it would trade the one block that can stop a rise for a block that merely survives it.
  */
 export function hardenedType(type, y, tideHeight) {
+  if (type === ANCHOR) return ANCHOR;
   return y > tideHeight ? SUNSTONE : type;
 }
 

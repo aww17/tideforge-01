@@ -1,8 +1,12 @@
 // The heads-up display. It is plain DOM layered over the canvas, so text stays sharp at any window
 // size: the stage line, the Sunshard objective with the shards that are about to drown, the big tide
-// clock, the next-layer preview, the distance-only shard hint, the height readout, the hotbar with the
-// forged Tide Charm beside it, the forge panel, toasts, and the title, stage-clear and end screens.
+// clock, the next-layer preview, the live distance-only shard hint, the anchor rack, the height
+// readout, the hotbar with the forged Tide Charm beside it, the forge panel, stage 1's tutorial
+// prompts, the surge watch, banners, toasts, and the title, stage-clear and end screens.
 // Nothing here decides a rule; it only paints what the game reports.
+//
+// The shard hint is never hidden while a run is live: it is the number the player watches fall as
+// they close in, not a pulse that appears every ten seconds.
 
 import {
   BLOCK_TYPES,
@@ -16,8 +20,6 @@ import {
 } from './blocks.js';
 
 const hex = (value) => `#${value.toString(16).padStart(6, '0')}`;
-/** How long one proximity pulse stays on the HUD; the game pulses one every ten seconds. */
-const HINT_LINGER = 5;
 
 export function createHud() {
   const el = {
@@ -27,6 +29,13 @@ export function createHud() {
     goalLine: document.getElementById('goal-line'),
     risk: document.getElementById('risk'),
     shardHint: document.getElementById('shard-hint'),
+    anchorLine: document.getElementById('anchor-line'),
+    tutorial: document.getElementById('tutorial'),
+    tutorialStep: document.getElementById('tutorial-step'),
+    banner: document.getElementById('banner'),
+    surge: document.getElementById('surge'),
+    surgeClock: document.getElementById('surge-clock'),
+    surgeShield: document.getElementById('surge-shield'),
     nextLayer: document.getElementById('next-layer'),
     height: document.getElementById('height'),
     label: document.getElementById('tide-label'),
@@ -46,6 +55,7 @@ export function createHud() {
     clearTide: document.getElementById('clear-tide'),
     clearGoal: document.getElementById('clear-goal'),
     clearScore: document.getElementById('clear-score'),
+    clearPerfect: document.getElementById('clear-perfect'),
     next: document.getElementById('next'),
     end: document.getElementById('end'),
     endTitle: document.getElementById('end-title'),
@@ -130,6 +140,20 @@ export function createHud() {
     el.toast.className = `on ${tone}`;
   }
 
+  // Big announcements (RAGING TIDE, BEACON SURGE) get their own line above the toast, so a surge
+  // alarm cannot be mistaken for the latest pickup message.
+  let bannerToken = 0;
+  function banner(text, tone = 'danger', seconds = 3) {
+    if (!el.banner) return;
+    bannerToken += 1;
+    const token = bannerToken;
+    el.banner.textContent = text;
+    el.banner.className = `on ${tone}`;
+    window.setTimeout(() => {
+      if (token === bannerToken) el.banner.className = '';
+    }, Math.max(400, seconds * 1000));
+  }
+
   /** Drop whatever toast is showing, e.g. before a staged still is captured. */
   function clearToast() {
     toastText = '';
@@ -166,13 +190,44 @@ export function createHud() {
 
     el.height.textContent = `${Math.max(0, Math.round(run.height))} m`;
 
-    // The proximity pulse: distance and a hot/warm/cold band, never a bearing.
-    const hintOn = !!run.hintText && run.hintAge <= HINT_LINGER;
+    // The live proximity readout: distance and a hot/warm/cold band, never a bearing. It stays on
+    // for the whole run, so the number visibly falls as the walker closes in on the nearest shard.
+    const hintOn = !!run.hintText;
     el.shardHint.classList.toggle('on', hintOn);
     if (hintOn) {
       el.shardHint.textContent = run.hintBand
         ? `${run.hintText} \u00b7 ${run.hintBand}`
         : run.hintText;
+    }
+
+    // The anchor rack: forged and ready, plus the ones already armed in the rock.
+    if (el.anchorLine) {
+      el.anchorLine.textContent = run.anchorsPlaced > 0
+        ? `Anchors ${run.anchors} ready \u00b7 ${run.anchorsPlaced} armed`
+        : `Anchors ${run.anchors} ready`;
+      el.anchorLine.classList.toggle('ready', run.anchors + run.anchorsPlaced > 0);
+    }
+
+    // Stage 1's tutorial prompts: one line, retired by the action it asks for.
+    const tutorialOn = !!run.tutorial && !run.tutorial.complete && !!run.tutorial.text;
+    if (el.tutorial) {
+      el.tutorial.classList.toggle('hidden', !tutorialOn);
+      if (tutorialOn) el.tutorialStep.textContent = run.tutorial.text;
+    }
+
+    // The Beacon surge watch: seconds left and whether the Beacon is shielded enough to stand.
+    const surging = !!run.surge && run.surge.active;
+    el.hud.classList.toggle('surging', surging);
+    if (el.surge) {
+      el.surge.classList.toggle('hidden', !surging);
+      if (surging) {
+        el.surgeClock.textContent = String(Math.max(0, Math.ceil(run.surge.left)));
+        const enough = run.surge.shield >= run.surge.required;
+        el.surgeShield.textContent = enough
+          ? `Beacon shielded ${run.surge.shield} / ${run.surge.required}`
+          : `Beacon shield ${run.surge.shield} / ${run.surge.required} \u2014 cap it with Sunstone`;
+        el.surgeShield.classList.toggle('ok', enough);
+      }
     }
 
     // The next layer preview: what the clock is about to take, and whether a shard sleeps in it.
@@ -253,8 +308,13 @@ export function createHud() {
       el.warning.classList.remove('on');
       el.tide.classList.remove('soon', 'urgent', 'held');
       el.underwater.classList.remove('on');
+      el.hud.classList.remove('surging');
       el.toast.className = '';
       el.toast.textContent = '';
+      el.tutorial?.classList.add('hidden');
+      el.surge?.classList.add('hidden');
+      bannerToken += 1;
+      if (el.banner) el.banner.className = '';
     }
   }
 
@@ -267,6 +327,11 @@ export function createHud() {
     el.clearTide.textContent = `${nextPlan.interval} s`;
     el.clearGoal.textContent = String(nextPlan.shardGoal);
     el.clearScore.textContent = String(run.score);
+    if (el.clearPerfect) {
+      el.clearPerfect.textContent = run.perfectText || '';
+      el.clearPerfect.classList.toggle('on', !!run.perfect);
+      el.clearPerfect.classList.toggle('off', !run.perfect);
+    }
     if (el.next) el.next.textContent = `On to Stage ${nextPlan.stage}`;
   }
 
@@ -294,6 +359,15 @@ export function createHud() {
   }
 
   return {
-    paint, showGame, showClear, showEnd, setMuted, setUnderwater, toast, clearToast, elements: el,
+    paint,
+    showGame,
+    showClear,
+    showEnd,
+    setMuted,
+    setUnderwater,
+    toast,
+    banner,
+    clearToast,
+    elements: el,
   };
 }

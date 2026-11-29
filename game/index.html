@@ -73,6 +73,54 @@
     color: var(--teal); opacity: 0; transition: opacity 0.25s ease;
   }
   #shard-hint.on { opacity: 0.95; }
+  #anchor-line {
+    margin: 6px 0 0; font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase;
+    color: rgba(180, 230, 225, 0.5);
+  }
+  #anchor-line.ready { color: var(--teal); }
+
+  /* Stage 1's tutorial prompts sit under the tide clock, out of the way of the crosshair. */
+  #tutorial {
+    position: absolute; top: 186px; left: 50%; transform: translateX(-50%);
+    padding: 9px 20px 10px; text-align: center; min-width: 300px;
+  }
+  #tutorial .label { margin-bottom: 2px; }
+  #tutorial-step { margin: 0; font-size: 13.5px; letter-spacing: 0.02em; color: #fff1d6; }
+
+  /* Big one-off alarms: RAGING TIDE, BEACON SURGE. */
+  #banner {
+    position: absolute; top: 25%; left: 50%; transform: translate(-50%, 0) scale(0.96);
+    font-size: clamp(26px, 3.4vw, 40px); font-weight: 800; letter-spacing: 0.16em;
+    text-transform: uppercase; white-space: nowrap; color: #ffd7b0; opacity: 0;
+    text-shadow: 0 0 34px rgba(255, 110, 60, 0.75), 0 4px 18px rgba(0, 0, 0, 0.5);
+    transition: opacity 0.18s ease, transform 0.18s ease;
+  }
+  #banner.on { opacity: 1; transform: translate(-50%, 0) scale(1); animation: banner-pulse 1s ease-in-out infinite; }
+  @keyframes banner-pulse { 0%, 100% { filter: brightness(1); } 50% { filter: brightness(1.35); } }
+
+  /* The surge watch: a red clock while the Beacon's final wave runs. */
+  #surge {
+    position: absolute; top: 22px; right: 24px; width: 244px;
+    padding: 10px 15px 12px; text-align: left;
+    border-color: rgba(255, 140, 90, 0.7);
+    box-shadow: 0 0 0 1px rgba(255, 120, 70, 0.3), 0 10px 40px rgba(255, 90, 40, 0.3);
+  }
+  #surge .label { color: #ffb27a; }
+  #surge-clock {
+    font-size: 38px; line-height: 1; font-weight: 800; color: #ffd0a8;
+    font-variant-numeric: tabular-nums;
+  }
+  #surge-shield {
+    margin-top: 5px; font-size: 10.5px; line-height: 1.45; letter-spacing: 0.04em;
+    text-transform: uppercase; color: #ff9f7a;
+  }
+  #surge-shield.ok { color: var(--teal); }
+  #hud.surging::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    box-shadow: inset 0 0 130px 22px rgba(255, 90, 40, 0.34);
+    animation: surge-throb 0.95s ease-in-out infinite;
+  }
+  @keyframes surge-throb { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
 
   #stage-line {
     font-size: 10.5px; letter-spacing: 0.3em; text-transform: uppercase;
@@ -127,7 +175,7 @@
     display: flex; gap: 8px;
   }
   .slot {
-    position: relative; width: 82px; padding: 8px 6px 6px; display: flex; flex-direction: column;
+    position: relative; width: 76px; padding: 8px 5px 6px; display: flex; flex-direction: column;
     align-items: center; gap: 5px; cursor: default;
     background: var(--panel); border: 1px solid var(--stroke); border-radius: 12px;
     color: #f4e7d4; font-family: inherit; transition: transform 0.12s ease, border-color 0.12s ease;
@@ -137,7 +185,7 @@
     box-shadow: 0 0 0 1px var(--amber), 0 12px 26px rgba(255, 160, 60, 0.28);
   }
   .slot.empty { opacity: 0.5; }
-  .slot.charm { width: 96px; border-color: rgba(111, 240, 216, 0.4); }
+  .slot.charm { width: 92px; border-color: rgba(111, 240, 216, 0.4); }
   .slot.charm.ready { border-color: var(--teal); box-shadow: 0 0 0 1px rgba(111, 240, 216, 0.5); }
   .slot .key { position: absolute; top: 3px; left: 6px; font-size: 10px; color: rgba(255, 232, 200, 0.55); }
   .slot .swatch {
@@ -298,6 +346,12 @@
     margin-top: 10px; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
     color: rgba(111, 240, 216, 0.55);
   }
+  #clear-perfect {
+    margin: 12px 0 2px; font-size: 11.5px; letter-spacing: 0.12em; text-transform: uppercase;
+    color: rgba(255, 220, 190, 0.5);
+  }
+  #clear-perfect.on { color: var(--teal); text-shadow: 0 0 18px rgba(111, 240, 216, 0.4); }
+  #clear-perfect.off { color: rgba(255, 180, 150, 0.45); }
   #end-reason { margin: 0 0 20px; font-size: 15px; color: rgba(255, 240, 220, 0.82); }
   .stats {
     display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
@@ -330,6 +384,7 @@
       <p id="goal-line">Dig <b>6 Sunshards</b> out of the low rock, then climb and touch the Beacon.</p>
       <p id="risk">Shards about to drown</p>
       <p id="shard-hint" aria-live="polite"></p>
+      <p id="anchor-line">Anchors 0 ready</p>
     </div>
     <div class="stat panel"><span class="label">Height above sea</span><span class="value" id="height">0 m</span></div>
   </div>
@@ -342,13 +397,25 @@
     <div id="next-layer">next layer +1</div>
   </div>
 
+  <div id="tutorial" class="panel hidden">
+    <span class="label">First steps</span>
+    <p id="tutorial-step"></p>
+  </div>
+
+  <div id="surge" class="panel hidden">
+    <span class="label">Beacon surge</span>
+    <div id="surge-clock">20</div>
+    <div id="surge-shield">Beacon shield 0 / 2</div>
+  </div>
+
+  <div id="banner"></div>
   <div id="crosshair"></div>
   <div id="hotbar"></div>
 
   <div id="hint">
     <b>WASD</b> walk &middot; <b>Shift</b> run &middot; <b>Space</b> jump &middot; <b>F</b> build up<br>
-    <b>Left</b> mine &middot; <b>Right</b> place &middot; <b>1-6</b> block &middot; <b>Z</b>/<b>X</b> forge<br>
-    <b>T</b> hold tide &middot; <b>R</b> restart &middot; <b>M</b> mute &middot; <b>Esc</b> mouse
+    <b>Left</b> mine &middot; <b>Right</b> place &middot; <b>1-7</b> block &middot; <b>Z</b>/<b>X</b> forge<br>
+    <b>tap A</b> anchor &middot; <b>T</b> hold tide &middot; <b>R</b> restart &middot; <b>M</b> mute
   </div>
 
   <div id="forge">
@@ -364,17 +431,17 @@
   <div class="card">
     <div class="eyebrow">A floating island &middot; a luminous tide</div>
     <h1>TIDEFORGE</h1>
-    <p class="goal">Dig a full set of <b>Sunshards</b> out of the low rock, forge them a tower of Sunstone, and touch the Beacon. Clearing a stage starts the next, harder one on a new island.</p>
-    <p class="twist">Every stage beat the sea climbs one whole layer of the island and dissolves it. Anything you place above the waterline hardens into <b>Sunstone</b> and holds. Sunshards still buried when the water reaches them drown, and the HUD calls out how far the nearest one is — but never which way.</p>
+    <p class="goal">Dig a full set of <b>Sunshards</b> out of the low rock, forge them a tower of Sunstone, and touch the Beacon. The Beacon answers with a <b>20-second surge</b> — outlast it and the stage clears. Clearing a stage starts the next, harder one on a new island.</p>
+    <p class="twist">Every stage beat the sea climbs one whole layer of the island and dissolves it. Anything you place above the waterline hardens into <b>Sunstone</b> and holds; an <b>Anchor</b> holds a whole column for one rise. Every third rise is a <b>raging tide</b> that takes two layers and leaves a shard on the surface. Sunshards still buried when the water reaches them drown, and the HUD calls out how far the nearest one is — but never which way.</p>
     <div class="keys">
       <span><b>WASD</b>walk</span><span><b>Shift</b>run</span><span><b>Space</b>jump</span>
       <span><b>Mouse</b>look</span><span><b>LMB</b>mine</span><span><b>RMB</b>place</span>
-      <span><b>F</b>build up</span><span><b>1-6</b>block</span><span><b>Z</b>forge stone</span>
-      <span><b>X</b>forge charm</span><span><b>T</b>hold tide</span><span><b>R</b>restart</span>
-      <span class="wide"><b>Enter</b>skips a stage-clear card &middot; the hint gives a distance, never a direction</span>
+      <span><b>F</b>build up</span><span><b>1-7</b>block</span><span><b>Z</b>forge stone</span>
+      <span><b>X</b>forge charm</span><span><b>A</b>anchor</span><span><b>T</b>hold tide</span>
+      <span class="wide"><b>Enter</b>skips a stage-clear card &middot; the hint gives a distance, never a direction &middot; a perfect stage pays a free charm</span>
     </div>
     <button class="cta" id="play" type="button">Click to play</button>
-    <div class="foot">Stage 1: 6 Sunshards &middot; each clear starts a harder stage &middot; M mutes</div>
+    <div class="foot">Stage 1: 6 Sunshards &middot; survive the surge &middot; the score carries &middot; M mutes</div>
   </div>
 </div>
 
@@ -388,6 +455,7 @@
       <div><span class="k">Next shards</span><span class="v" id="clear-goal">7</span></div>
       <div><span class="k">Score</span><span class="v" id="clear-score">0</span></div>
     </div>
+    <p id="clear-perfect"></p>
     <button class="cta" id="next" type="button">On to Stage 2</button>
     <div id="clear-note">the score carries &middot; only the sea ends the run</div>
   </div>

@@ -5,6 +5,10 @@
 //
 // Breaking and placing are held, not tapped: a pit is dug by keeping the button down, which matters
 // when the tide is a minute away.
+//
+// A is both strafe-left and the Anchor's forge key, so the two are told apart by length: holding A
+// strafes, and a quick tap forges an Anchor (the recipe still has to be affordable, which the game
+// checks). WASD walking is unchanged.
 
 const MOVE_KEYS = {
   forward: ['KeyW', 'ArrowUp'],
@@ -16,7 +20,9 @@ const MOVE_KEYS = {
   sprint: ['ShiftLeft', 'ShiftRight'],
 };
 
-const SLOT_COUNT = 6;
+const SLOT_COUNT = 7;
+/** A tap shorter than this forges an Anchor; a longer hold is a strafe. */
+const ANCHOR_TAP_MS = 200;
 
 export function createInput(canvas) {
   const held = new Set();
@@ -34,6 +40,7 @@ export function createInput(canvas) {
   // Space is jump during play: the loop only reads this while a stage-clear card is up.
   let advanceQueued = false;
   let locked = false;
+  let aDownAt = 0;
 
   function on(target, type, handler, options) {
     target.addEventListener(type, handler, options);
@@ -56,9 +63,10 @@ export function createInput(canvas) {
     if (event.code === 'Enter' || event.code === 'NumpadEnter') advanceQueued = true;
     if (event.code === 'KeyZ') craftQueued = 'sunstone';
     if (event.code === 'KeyX') craftQueued = 'charm';
+    if (event.code === 'KeyA') aDownAt = performance.now();
     if (event.code === 'KeyT') charmQueued = true;
     // Both rows of digits select a hotbar slot: a laptop's number row and a desk keyboard's pad.
-    const digit = /^(?:Digit|Numpad)([1-6])$/.exec(event.code);
+    const digit = /^(?:Digit|Numpad)([1-7])$/.exec(event.code);
     if (digit) {
       currentSlot = Number(digit[1]) - 1;
       slotQueued = currentSlot;
@@ -67,11 +75,18 @@ export function createInput(canvas) {
 
   on(window, 'keyup', (event) => {
     held.delete(event.code);
+    // A tap of A forges an Anchor; holding A was a strafe and is left alone.
+    if (event.code === 'KeyA' && aDownAt > 0) {
+      if (performance.now() - aDownAt <= ANCHOR_TAP_MS) craftQueued = 'anchor';
+      aDownAt = 0;
+    }
   });
 
   on(window, 'blur', () => {
     held.clear();
     advanceQueued = false;
+    // A window that loses focus mid-press does not get to forge an Anchor on its way out.
+    aDownAt = 0;
     releaseMouse();
   });
 

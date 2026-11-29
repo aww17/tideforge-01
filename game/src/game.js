@@ -4,27 +4,35 @@
 // The loop it enforces:
 //   mine  break Meadow, Loam, Cragstone, Cloudwood, Leafpuff
 //   dive  break down to the low rock for the buried Sunshards, before the tide's layer reaches them
-//   craft Z forges Sunstone from Cragstone and Loam, X forges a Tide Charm that holds the clock
+//   craft Z forges Sunstone from Cragstone and Loam, X forges a Tide Charm that holds the clock, and
+//         a tapped A forges an Anchor that holds a whole column for one rise
 //   build F stacks the selected block under your feet, so a climb is a key held, not a puzzle
-//   survive the sea climbs one layer per beat and drowns what it finds; Sunstone stands
-//   clear   carry the stage's full set up and touch the Beacon; it stays cold until the last is in
-//           hand, and clearing a stage starts the next, harder one on a fresh island
-//   lose    going under, or drowning so many shards that the stage can no longer be finished, ends
-//           the whole run
+//   survive the sea climbs one layer per beat and drowns what it finds; Sunstone stands, anchors
+//           hold a column once, and every third rise is a raging double wave
+//   surge   the last shard lights the Beacon and the sea answers: twenty seconds of fast climbing.
+//           The stage is won only if the Beacon is still shielded by Sunstone when it falls back
+//   clear   a cleared stage starts the next, harder one on a fresh island; a stage with no Sunshard
+//           drowned on the way to the Beacon also pays a bonus and a free Tide Charm
+//   lose    going under, losing the Beacon to the surge, or drowning so many shards that the stage
+//           can no longer be finished, ends the whole run
 //
-// It also owns the two search aids the HUD shows: a distance-only proximity pulse every ten seconds,
-// and a preview of the layer the sea takes next. Neither ever points at a shard.
+// It also owns the two search aids the HUD shows: a live, distance-only readout of the nearest living
+// Sunshard (updated every frame, never a bearing), and a preview of the layer the sea takes next.
+// Stage 1 carries a four-step tutorial over the first thirty seconds; its prompts retire as each
+// step is done. Nothing here ever adds an enemy: the sea, the clock and the shards are the game.
 //
 // The screenshot scenes drive this same object, so a still is always a state the game can be in.
 
 import {
   AIR,
+  ANCHOR,
   BLOCK_TYPES,
   CHARM_SECONDS,
   PLACEABLE,
   RECIPES,
   SHARD_GOAL,
   SUNSHARD,
+  SUNSTONE,
   canAfford,
   costLabel,
   hardenedType,
@@ -42,7 +50,7 @@ import {
   respawn,
   stepPlayer,
 } from './player.js';
-import { TIDE_INTERVAL, createTide } from './tide.js';
+import { SURGE_LAYERS, SURGE_SECONDS, TIDE_INTERVAL, createTide } from './tide.js';
 
 export const MODE_TITLE = 'title';
 export const MODE_PLAY = 'play';
@@ -65,12 +73,22 @@ const PLACE_COOLDOWN = 0.2;
 const RAISE_COOLDOWN = 0.09;
 const BEACON_COOLDOWN = 1.4;
 
-/** How often the proximity hint pulses, and how long one pulse stays legible on the HUD. */
-const HINT_PERIOD = 10;
-const HINT_VISIBLE = 5;
 /** Two shards dug inside this window chain into a streak; the window restarts with every shard. */
 const STREAK_WINDOW = 25;
 const STREAK_BONUS = 25;
+/** What one delivered Sunshard is worth, and what a stage with none lost on the way pays extra. */
+const SHARD_SCORE = 150;
+const PERFECT_BONUS = 500;
+/** Sunstone (or a spent anchor) the Beacon needs under it to outlive its surge. */
+const BEACON_SHIELD = 2;
+
+/** Stage 1's four tutorial steps, in the order the loop wants them done. */
+const TUTORIAL_STEPS = [
+  { key: 'mined', text: 'Mine a block — hold left click' },
+  { key: 'forged', text: 'Forge Sunstone — press Z' },
+  { key: 'charmed', text: 'Forge a Tide Charm — press X' },
+  { key: 'carried', text: 'Carry a Sunshard toward the Beacon' },
+];
 
 export function createGame({ world, render, audio, hud }) {
   const player = createPlayer(world.spawn);
@@ -110,17 +128,43 @@ export function createGame({ world, render, audio, hud }) {
     // --- the tide's next layer, shown before it floods --------------------------------------
     nextLayer: 1,
     nextLayerShards: 0,
-    // --- shard proximity hint: distance only, never a direction ------------------------------
+    // --- shard proximity hint: live, distance only, never a direction ------------------------
     hintText: '',
     hintAge: 99,
     hintDistance: 0,
     hintBand: '',
-    hintIn: HINT_PERIOD,
     // --- streak: shards dug back to back inside STREAK_WINDOW --------------------------------
     streak: 0,
     streakWindow: 0,
     streakBest: 0,
     streakBonus: 0,
+    // --- anchors and the surge ---------------------------------------------------------------
+    anchors: 0, // forged and not yet placed
+    anchorsPlaced: 0, // armed in the rock and not yet spent
+    drowned: 0, // every Sunshard the sea took this stage
+    drownedBeforeBeacon: 0, // the ones lost while the set was still being gathered
+    bonusScore: 0, // surfaced shards and other windfalls
+    perfect: false,
+    freeCharm: 0,
+    surge: {
+      active: false,
+      left: 0,
+      duration: SURGE_SECONDS,
+      shield: 0,
+      required: BEACON_SHIELD,
+      survived: false,
+    },
+    // --- stage 1's first-thirty-seconds tutorial --------------------------------------------
+    tutorial: {
+      step: 0,
+      mined: false,
+      forged: false,
+      charmed: false,
+      carried: false,
+      complete: false,
+      text: '',
+    },
+    ragingSoon: false,
     endReason: '',
   };
 
@@ -131,6 +175,7 @@ export function createGame({ world, render, audio, hud }) {
 
   const tide = createTide(world, render, audio, {
     onShardLost(drowned) {
+      run.drowned += drowned;
       // The count left is what a player actually needs: how close the stage now is to unwinnable.
       const left = world.aliveShards() + run.shards;
       toast(drowned > 1
@@ -138,7 +183,29 @@ export function createGame({ world, render, audio, hud }) {
         : `A Sunshard drowned — ${left} left`, 'danger');
     },
     onRise(layer) {
+      render.addShake(0.14 + Math.min(0.12, layer * 0.012));
       if (layer === 1) toast('The sea is climbing — stay above the waterline', 'danger');
+    },
+    onRagingSoon() {
+      hud.banner('RAGING TIDE!', 'danger', 3.2);
+      toast('Raging tide in 5 s — two layers at once, one shard surfaced', 'danger');
+    },
+    onRaging() {
+      render.addShake(0.5);
+      audio.ragingRise();
+      hud.banner('RAGING TIDE', 'danger', 2.6);
+      toast('Raging tide — two layers gone, a Sunshard left on the surface', 'danger');
+    },
+    onBonusShard() {
+      toast('A bonus Sunshard surfaced — grab it', 'good');
+    },
+    onAnchorHold(count) {
+      run.anchorsPlaced = Math.max(0, run.anchorsPlaced - count);
+      render.addShake(0.2);
+      audio.anchorHold();
+      toast(count > 1
+        ? `${count} Anchors held their columns for one rise`
+        : 'An Anchor held its column for one rise', 'good');
     },
     onHold(seconds) {
       toast(`Tide held for ${Math.round(seconds)} s`, 'good');
@@ -154,6 +221,27 @@ export function createGame({ world, render, audio, hud }) {
 
   /** The height below which the sea owns the body. */
   const drowningLine = () => Math.max(0.4, tide.state.height - 0.4);
+
+  /**
+   * How much tide-proof material the Beacon is standing on: Sunstone in the 3x3 columns under the
+   * crystal, plus two for an armed Anchor there. The surge reads this at the moment it falls back.
+   */
+  function beaconShield() {
+    const beacon = render.beacon;
+    const bx = Math.floor(beacon.x);
+    const bz = Math.floor(beacon.z);
+    let shield = 0;
+    for (let ox = -1; ox <= 1; ox += 1) {
+      for (let oz = -1; oz <= 1; oz += 1) {
+        for (let y = Math.floor(beacon.y) - 6; y <= Math.floor(beacon.y) - 1; y += 1) {
+          const type = world.get(bx + ox, y, bz + oz);
+          if (type === SUNSTONE) shield += 1;
+          else if (type === ANCHOR) shield += 2;
+        }
+      }
+    }
+    return shield;
+  }
 
   function refreshNumbers() {
     run.tideHeight = tide.state.height;
@@ -181,9 +269,15 @@ export function createGame({ world, render, audio, hud }) {
     run.score = run.mode === MODE_CLEAR
       ? run.carried
       : Math.floor(
-        run.carried + run.shards * 150 + run.heightReached * 8
-        + Math.max(0, islandLifetime() - run.elapsed) + run.streakBonus,
+        run.carried + run.shards * SHARD_SCORE + run.heightReached * 8
+        + Math.max(0, islandLifetime() - run.elapsed) + run.streakBonus + run.bonusScore,
       );
+    run.anchors = inventory[ANCHOR] ?? 0;
+    run.ragingSoon = tide.state.ragingSoon;
+    run.surge.active = tide.state.surge.active;
+    run.surge.left = tide.state.surge.left;
+    run.surge.duration = tide.state.surge.duration;
+    run.surge.shield = beaconShield();
     render.setBeaconPowered(run.shards >= run.shardGoal);
   }
 
@@ -218,12 +312,33 @@ export function createGame({ world, render, audio, hud }) {
     run.hintAge = 99;
     run.hintDistance = 0;
     run.hintBand = '';
-    run.hintIn = HINT_PERIOD;
     run.streak = 0;
     run.streakWindow = 0;
     run.streakBonus = 0;
     run.nextLayer = 1;
     run.nextLayerShards = world.shardsInLayer(1);
+    run.anchors = 0;
+    run.anchorsPlaced = 0;
+    run.drowned = 0;
+    run.drownedBeforeBeacon = 0;
+    run.bonusScore = 0;
+    run.perfect = false;
+    run.freeCharm = 0;
+    run.surge.active = false;
+    run.surge.left = 0;
+    run.surge.shield = 0;
+    run.surge.survived = false;
+    run.tutorial = {
+      step: 0,
+      mined: false,
+      forged: false,
+      charmed: false,
+      carried: false,
+      complete: false,
+      text: '',
+    };
+    run.ragingSoon = false;
+    run.perfectText = '';
     slot = 0;
     target = null;
     breakTimer = 0;
@@ -252,10 +367,25 @@ export function createGame({ world, render, audio, hud }) {
    */
   function clearStage() {
     if (run.mode !== MODE_PLAY) return;
-    const stageScore = Math.floor(
-      run.shards * 150 + run.heightReached * 8
-      + Math.max(0, islandLifetime() - run.elapsed) + run.streakBonus,
+    // Perfect is judged on the gathering: a shard lost before the set was complete is exactly the
+    // mistake the bonus is there to discourage. The surge's own drownings happen after the set is
+    // safe, so they do not spoil a careful run.
+    const perfect = run.drownedBeforeBeacon === 0;
+    let stageScore = Math.floor(
+      run.shards * SHARD_SCORE + run.heightReached * 8
+      + Math.max(0, islandLifetime() - run.elapsed) + run.streakBonus + run.bonusScore,
     );
+    run.perfect = perfect;
+    if (perfect) {
+      stageScore += PERFECT_BONUS;
+      run.charms += 1;
+      run.freeCharm = 1;
+      run.perfectText = `Perfect stage · +${PERFECT_BONUS} · one free Tide Charm`;
+      audio.perfectBonus();
+    } else {
+      run.perfectText = `${run.drownedBeforeBeacon} Sunshard${run.drownedBeforeBeacon === 1 ? '' : 's'}
+        drowned before the set was complete`.replace(/\s+/g, ' ');
+    }
     run.carried += stageScore;
     run.mode = MODE_CLEAR;
     run.clearIn = 6;
@@ -264,14 +394,18 @@ export function createGame({ world, render, audio, hud }) {
     hud.showGame(MODE_CLEAR);
     hud.showClear(run, stagePlan(run.stage + 1));
     audio.stageClear();
+    if (perfect) toast(`Perfect stage — +${PERFECT_BONUS} and a free Tide Charm`, 'good');
   }
 
   /** Leave the stage-clear card and rebuild the island for the next stage. */
   function nextStage() {
     if (run.mode !== MODE_CLEAR) return false;
     const carried = run.carried;
+    // The free charm a perfect stage pays is banked into the next stage, not lost with the reset.
+    const bonusCharm = run.freeCharm;
     reset(true, run.stage + 1);
     run.carried = carried;
+    run.charms = bonusCharm;
     refreshNumbers();
     audio.setStage(run.stage);
     toast(`Stage ${run.stage} — ${run.plan.interval}s tide, ${run.shardGoal} shards`, 'good');
@@ -299,19 +433,28 @@ export function createGame({ world, render, audio, hud }) {
     render.spawnDebris(hit.x, hit.y, hit.z, def.side, 7, 3.4, 0.55);
     audio.breakPop();
     run.blocksMined += 1;
+    run.tutorial.mined = true;
 
     if (type === SUNSHARD) {
       const shard = world.shards.find(
         (entry) => entry.alive && entry.x === hit.x && entry.y === hit.y && entry.z === hit.z,
       );
       if (shard) shard.alive = false;
+      const alreadyFull = run.shards >= run.shardGoal;
       run.shards = Math.min(run.shardGoal, run.shards + 1);
       // A shard dug inside the streak window chains onto the last one and pays a rising bonus.
       run.streak = run.streakWindow > 0 ? run.streak + 1 : 1;
       run.streakWindow = STREAK_WINDOW;
       run.streakBest = Math.max(run.streakBest, run.streak);
       if (run.streak > 1) run.streakBonus += STREAK_BONUS * (run.streak - 1);
-      audio.shardChime();
+      // A shard over the set (a surfacing bonus, say) still pays: the set is capped, the score is not.
+      if (alreadyFull) run.bonusScore += 200;
+      const gained = SHARD_SCORE + (run.streak > 1 ? STREAK_BONUS * (run.streak - 1) : 0)
+        + (alreadyFull ? 200 : 0);
+      // Juice: the pickup rings higher with the streak, shakes the frame and floats its score up.
+      render.spawnScorePop(hit.x + 0.5, hit.y + 0.9, hit.z + 0.5, `+${gained}`);
+      render.addShake(0.18);
+      audio.shardChime(run.streak);
       if (run.shards >= run.shardGoal) {
         toast(`All ${run.shardGoal} Sunshards — the Beacon is lit. Climb to it!`, 'good');
       } else if (run.streak > 1) {
@@ -341,6 +484,10 @@ export function createGame({ world, render, audio, hud }) {
     world.set(x, y, z, placed);
     inventory[type] -= 1;
     run.blocksPlaced += 1;
+    if (placed === ANCHOR) {
+      run.anchorsPlaced += 1;
+      toast('Anchor armed — it holds this column for one rise', 'good');
+    }
     render.markDirty();
     render.spawnDebris(x, y - 0.35, z, BLOCK_TYPES[placed].side, 3, 1.2, 0.35);
     audio.placeThunk();
@@ -352,9 +499,9 @@ export function createGame({ world, render, audio, hud }) {
   }
 
   /**
-   * One proximity pulse: how far the nearest shard still in the rock is, in whole blocks. It reads
-   * the shard list but reports only a distance and a hot/warm/cold band; the bearing stays hidden,
-   * so finding the shard is still the work.
+   * The live shard hint: how far the nearest shard still living is, in whole blocks. It reads the
+   * shard list but reports only a distance and a hot/warm/cold band; the bearing stays hidden, so
+   * finding the shard is still the work. Called every frame, so the number drops as you close in.
    */
   function pulseShardHint() {
     run.hintAge = 0;
@@ -367,7 +514,7 @@ export function createGame({ world, render, audio, hud }) {
     }
     run.hintDistance = Math.max(1, Math.round(nearest));
     run.hintBand = hintBand(run.hintDistance);
-    run.hintText = `Nearest shard: ${run.hintDistance} blocks away`;
+    run.hintText = `Nearest shard: ${run.hintDistance} block${run.hintDistance === 1 ? '' : 's'} away`;
   }
 
   /**
@@ -394,6 +541,7 @@ export function createGame({ world, render, audio, hud }) {
     world.set(cx, cy, cz, placed);
     inventory[type] -= 1;
     run.blocksPlaced += 1;
+    if (placed === ANCHOR) run.anchorsPlaced += 1;
     player.y = cy + 1.02;
     player.vy = 0;
     player.onGround = true;
@@ -416,13 +564,18 @@ export function createGame({ world, render, audio, hud }) {
     for (const [type, count] of recipe.cost) inventory[type] -= count;
     if (recipe.gives.type !== undefined) {
       inventory[recipe.gives.type] = Math.min(999, (inventory[recipe.gives.type] ?? 0) + recipe.gives.count);
-      // Forging Sunstone selects it, so the next F or right click spends what was just made.
+      // Forging a block selects it, so the next F or right click spends what was just made.
       slot = PLACEABLE.indexOf(recipe.gives.type);
-      toast(`Forged ${recipe.name} — 1-6 to place it`, 'good');
+      toast(recipe.gives.type === ANCHOR
+        ? `Forged an Anchor — tap ${slot + 1} to place it`
+        : `Forged ${recipe.name} — ${slot + 1} to place it`, 'good');
     } else {
       run.charms += recipe.gives.charm ?? 1;
       toast(`Forged a Tide Charm — T holds the tide ${run.charmSeconds} s`, 'good');
     }
+    // The tutorial watches what was actually made, not what was asked for.
+    if (id === 'sunstone') run.tutorial.forged = true;
+    if (id === 'charm') run.tutorial.charmed = true;
     audio.forgeClang();
     return true;
   }
@@ -441,6 +594,87 @@ export function createGame({ world, render, audio, hud }) {
     run.charms -= 1;
     tide.hold(run.charmSeconds);
     return true;
+  }
+
+  /**
+   * The last shard is delivered: the Beacon lights and the sea answers. This is the climax, not the
+   * clear — a twenty-second surge has to be outlived with the Beacon still shielded.
+   */
+  function beginSurge() {
+    if (run.surge.active || run.mode !== MODE_PLAY) return false;
+    run.drownedBeforeBeacon = run.drowned;
+    run.surge.active = true;
+    run.surge.left = SURGE_SECONDS;
+    run.surge.duration = SURGE_SECONDS;
+    run.surge.shield = beaconShield();
+    run.surge.survived = false;
+    // How far the surge climbs: ten layers, but never so far that it swallows the Beacon (or the
+    // player standing at it). A late stage's sea is already high, so its surge is shorter, not fatal.
+    const room = Math.floor(render.beacon.y) - 2 - tide.state.height;
+    const layers = Math.max(2, Math.min(SURGE_LAYERS, room));
+    tide.beginSurge(SURGE_SECONDS, layers);
+    render.setSurge(true, 0);
+    audio.surgeAlarm();
+    hud.banner('BEACON SURGE', 'danger', 3.4);
+    toast(`The sea answers. Survive ${SURGE_SECONDS} s with the Beacon shielded`, 'danger');
+    refreshNumbers();
+    return true;
+  }
+
+  /** The surge has run out: the Beacon either stands or is taken. */
+  function resolveSurge() {
+    if (!run.surge.active) return;
+    run.surge.active = false;
+    run.surge.shield = beaconShield();
+    render.setSurge(false, 0);
+    if (run.mode !== MODE_PLAY) return;
+    if (run.surge.shield >= run.surge.required) {
+      run.surge.survived = true;
+      audio.surgeClear();
+      clearStage();
+    } else {
+      finish(
+        MODE_LOST,
+        `The surge took the Beacon — it needs ${run.surge.required} Sunstone under it. Forge a cap before you light it.`,
+      );
+    }
+  }
+
+  /**
+   * Stage 1's tutorial: four steps, each retired by the action itself. The pointer is the first step
+   * not yet done, so a player who forges before mining still sees the mining prompt.
+   */
+  function refreshTutorial() {
+    const t = run.tutorial;
+    if (run.stage !== 1) {
+      t.complete = true;
+      t.text = '';
+      t.step = 0;
+      return;
+    }
+    if (!t.carried && run.shards > 0) {
+      // "Toward the Beacon" means within sight of the crystal in all three axes, not merely on the
+      // island: the walk that matters is the climb.
+      const beacon = render.beacon;
+      const reach = Math.hypot(player.x - beacon.x, player.y + 1.1 - beacon.y, player.z - beacon.z);
+      if (reach < 9) t.carried = true;
+    }
+    let step = 0;
+    for (const entry of TUTORIAL_STEPS) {
+      if (!t[entry.key]) break;
+      step += 1;
+    }
+    t.step = step;
+    if (step >= TUTORIAL_STEPS.length) {
+      if (!t.complete) {
+        t.complete = true;
+        toast('Tutorial complete — light the Beacon before the surge', 'good');
+        audio.perfectBonus();
+      }
+      t.text = '';
+      return;
+    }
+    t.text = `${step + 1} / ${TUTORIAL_STEPS.length} · ${TUTORIAL_STEPS[step].text}`;
   }
 
   /** One frame of play; `controls` is whatever the input collected since the previous frame. */
@@ -491,16 +725,20 @@ export function createGame({ world, render, audio, hud }) {
       else raiseTimer = 0.3;
     }
 
-    refreshNumbers();
-
-    // The proximity pulse and the streak window run on play time only, so a stage-clear card and the
-    // title screen cannot spend them.
-    run.hintAge += dt;
-    run.hintIn -= dt;
-    if (run.hintIn <= 0) {
-      pulseShardHint();
-      run.hintIn += HINT_PERIOD;
+    // The surge resolves before the rest of the frame reads the mode: the Beacon either stands and
+    // the stage is cleared, or it is taken and the run ends on this frame.
+    if (run.surge.active) {
+      run.surge.left = tide.state.surge.left;
+      render.setSurge(true, 1 - run.surge.left / Math.max(1, run.surge.duration));
+      if (!tide.state.surge.active) resolveSurge();
     }
+
+    refreshNumbers();
+    refreshTutorial();
+    // The shard hint is live: recomputed every frame from where the walker actually is, so the number
+    // visibly drops as the nearest living Sunshard gets closer.
+    pulseShardHint();
+
     if (run.streakWindow > 0) {
       run.streakWindow = Math.max(0, run.streakWindow - dt);
       if (run.streakWindow === 0) run.streak = 0;
@@ -513,12 +751,20 @@ export function createGame({ world, render, audio, hud }) {
       held: run.tideHeld > 0,
     });
 
-    // The Beacon clears the stage: it only answers to the stage's full set of Sunshards.
+    // The Beacon: cold until the stage's full set is in hand, then it lights and the surge begins.
     const beacon = render.beacon;
     const reach = Math.hypot(player.x - beacon.x, player.y + 1.1 - beacon.y, player.z - beacon.z);
-    if (reach < 3.1) {
-      if (run.shards >= run.shardGoal) {
-        clearStage();
+    if (run.mode === MODE_PLAY && reach < 3.1) {
+      if (run.surge.active) {
+        if (beaconTimer <= 0) {
+          const held = run.surge.shield >= run.surge.required;
+          toast(`Beacon shield ${run.surge.shield} / ${run.surge.required} — ${held
+            ? 'it will hold, keep the sea off you'
+            : 'cap it with Sunstone (Z)'}`, held ? 'good' : 'danger');
+          beaconTimer = BEACON_COOLDOWN;
+        }
+      } else if (run.shards >= run.shardGoal) {
+        beginSurge();
       } else if (beaconTimer <= 0) {
         toast(`The Beacon is cold: ${run.shards} / ${run.shardGoal} Sunshards`, 'danger');
         audio.beaconCold();
@@ -568,10 +814,26 @@ export function createGame({ world, render, audio, hud }) {
     craft,
     useCharm,
     raiseUp,
+    beginSurge,
+    resolveSurge,
+    beaconShield,
+    /** Refresh stage 1's tutorial line without stepping the world (the staged scenes use it). */
+    tutorial: refreshTutorial,
+    /** The live distance to the nearest living Sunshard, in whole blocks (never a bearing). */
+    get nearestShard() {
+      return run.hintDistance;
+    },
+    get anchors() {
+      return run.anchors;
+    },
     /** Fire one proximity pulse now (the staged scenes use it; play pulses on its own clock). */
     hint: pulseShardHint,
     get slot() {
       return slot;
+    },
+    /** The anchor count that is forged and still in the hotbar, plus the armed ones in the rock. */
+    get anchorTotal() {
+      return run.anchors + run.anchorsPlaced;
     },
     setSlot(next) {
       slot = Math.max(0, Math.min(PLACEABLE.length - 1, next));

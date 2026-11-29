@@ -3,8 +3,9 @@
 // tests of copied-out logic.
 //
 // They cover the stage ladder (a win hands over to a harder stage instead of ending the run, and the
-// score is carried), the distance-only proximity hint, the next-layer preview and the shard streak,
-// as well as the tide, the forge, the Beacon and losing that the game shipped with.
+// score is carried), the live distance-only shard hint, the next-layer preview and the shard streak,
+// as well as the tide, the forge, the Beacon surge, the Anchor, the tutorial, the raging tide and the
+// perfect-stage bonus this round adds.
 //
 // usage: node scripts/verify.mjs [url]
 
@@ -91,8 +92,8 @@ function send(method, params = {}) {
 // the shipped rules without needing a keyboard or a mouse.
 const CHECKS = `(() => {
   const { game, world, render } = window.__tideforge;
-  const { CRAGSTONE, LOAM, CLOUDWOOD, SUNSHARD, SUNSTONE } = {
-    CRAGSTONE: 3, LOAM: 2, CLOUDWOOD: 5, SUNSHARD: 4, SUNSTONE: 7,
+  const { CRAGSTONE, LOAM, CLOUDWOOD, SUNSHARD, SUNSTONE, ANCHOR, DROWNED } = {
+    CRAGSTONE: 3, LOAM: 2, CLOUDWOOD: 5, SUNSHARD: 4, SUNSTONE: 7, ANCHOR: 9, DROWNED: 8,
   };
   const results = [];
   const idle = {
@@ -205,8 +206,8 @@ const CHECKS = `(() => {
   check('F builds a block under the player', game.player.y > yBefore + 0.6 && game.inventory[1] === blocksBefore - 1,
     game.player.y.toFixed(2) + ' vs ' + yBefore.toFixed(2));
 
-  // The Beacon stays cold until the stage's full set is in hand, then clears the stage: the run does
-  // not end, the next stage begins on a new island with tighter rules and the score carries.
+  // The Beacon stays cold until the stage's full set is in hand. A full set lights it and starts the
+  // Beacon surge; the stage clears only when the surge falls back with the Beacon still shielded.
   game.start();
   const stageOneSignature = [];
   world.eachSolid((x, y, z, type) => {
@@ -221,9 +222,28 @@ const CHECKS = `(() => {
   game.setShards(3);
   step(1);
   check('a cold Beacon does not clear the stage', game.run.mode === 'play', game.run.mode);
+  // The Beacon needs Sunstone under it to outlive the surge; cap it before lighting it.
+  world.set(beacon.x, 27, beacon.z, SUNSTONE);
+  world.set(beacon.x + 1, 27, beacon.z, SUNSTONE);
   game.setShards(stageOneGoal);
   step(1);
-  check('a full set clears the stage', game.run.mode === 'clear' && game.run.stage === 1, game.run.mode + ' stage ' + game.run.stage);
+  check('a full set lights the Beacon and starts the surge',
+    game.run.mode === 'play' && game.run.surge.active,
+    game.run.mode + ' surge ' + game.run.surge.active);
+  check('the surge watch is on the HUD',
+    !document.getElementById('surge').classList.contains('hidden')
+      && document.getElementById('surge-clock').textContent === String(Math.ceil(game.run.surge.left)),
+    document.getElementById('surge-clock').textContent);
+  // The surge drowns the island under it; the delivered set is already safe, so keep it.
+  game.setShards(stageOneGoal);
+  step(Math.ceil(20.1 * 60));
+  check('the stage clears only after the surge is survived',
+    game.run.mode === 'clear' && game.run.stage === 1, game.run.mode + ' stage ' + game.run.stage);
+  check('a perfect stage pays a bonus and a free Tide Charm',
+    game.run.perfect
+      && /Perfect stage/.test(document.getElementById('clear-perfect').textContent)
+      && game.run.charms >= 1,
+    document.getElementById('clear-perfect').textContent);
   const clearTitle = document.getElementById('clear-title').textContent;
   check('the stage-clear card names the stage and the score',
     /Stage 1 cleared/.test(clearTitle)
@@ -239,6 +259,7 @@ const CHECKS = `(() => {
     'stage ' + game.run.stage + ' beat ' + game.tide.state.interval);
   check('stage 2 wants more shards to light the Beacon', game.run.shardGoal === 7 && world.aliveShards() >= 11,
     game.run.shardGoal + ' needed, ' + world.aliveShards() + ' buried');
+  check('the perfect bonus charm carries into the next stage', game.run.charms >= 1, game.run.charms);
   check('stage 2 is a freshly seeded island', (() => {
     const second = [];
     world.eachSolid((x, y, z, type) => {
@@ -268,15 +289,114 @@ const CHECKS = `(() => {
     game.tide.state.interval === 15 && game.run.charmSeconds === 8 && game.run.shardGoal === 19,
     game.tide.state.interval + ' s / ' + game.run.charmSeconds + ' s charm / ' + game.run.shardGoal + ' shards');
 
-  // The proximity hint: a distance every ten seconds, and never a bearing.
+  // The Anchor: A forges one, and armed in a column it holds that column for one rise, then is spent.
   game.start();
-  step(Math.ceil(10.4 * 60));
+  step(1, { craft: 'anchor' });
+  check('the Anchor forge makes an anchor from Cragstone and Loam',
+    game.inventory[ANCHOR] === 1 && game.run.anchors === 1, game.inventory[ANCHOR] + ' anchors');
+  check('the HUD shows the anchor rack',
+    /Anchors 1 ready/.test(document.getElementById('anchor-line').textContent),
+    document.getElementById('anchor-line').textContent);
+  let anchorX = -1;
+  let anchorZ = -1;
+  for (let x = 3; x < 33 && anchorX < 0; x += 1) {
+    for (let z = 3; z < 33 && anchorX < 0; z += 1) {
+      const block = world.get(x, 2, z);
+      if (block !== 0 && block !== DROWNED && block !== SUNSTONE) {
+        anchorX = x;
+        anchorZ = z;
+      }
+    }
+  }
+  const sparedType = world.get(anchorX, 2, anchorZ);
+  world.set(anchorX, 1, anchorZ, ANCHOR);
+  game.tide.meltLayer(2);
+  check('an armed Anchor spares its column for one rise',
+    world.get(anchorX, 1, anchorZ) === 0 && world.get(anchorX, 2, anchorZ) === sparedType,
+    world.get(anchorX, 2, anchorZ) + ' kept as ' + sparedType);
+  game.tide.meltLayer(2);
+  check('the Anchor is spent after that rise',
+    world.get(anchorX, 2, anchorZ) === DROWNED, world.get(anchorX, 2, anchorZ));
+
+  // Stage 1's tutorial: a prompt from the first frame, retired by the actions it asks for.
+  game.start();
+  step(1);
+  const tutorialNode = document.getElementById('tutorial');
+  check('the tutorial opens with its first step',
+    !tutorialNode.classList.contains('hidden')
+      && /^1 \\/ 4/.test(document.getElementById('tutorial-step').textContent),
+    document.getElementById('tutorial-step').textContent);
+  const tutorShard = world.shards.find((entry) => entry.alive);
+  for (let y = tutorShard.y + 1; y <= tutorShard.y + 4; y += 1) world.set(tutorShard.x, y, tutorShard.z, 0);
+  game.player.x = tutorShard.x + 0.5;
+  game.player.y = tutorShard.y + 3;
+  game.player.z = tutorShard.z + 0.5;
+  game.player.yaw = 0;
+  game.player.pitch = -1.5;
+  step(1, { break: true });
+  step(2);
+  step(1, { craft: 'sunstone' });
+  step(1, { craft: 'charm' });
+  const tutorBeacon = render.beacon;
+  game.player.x = tutorBeacon.x + 0.5;
+  game.player.y = tutorBeacon.y - 2;
+  game.player.z = tutorBeacon.z + 0.5;
+  step(2);
+  check('the tutorial retires once all four steps are done',
+    game.run.tutorial.complete && tutorialNode.classList.contains('hidden'),
+    game.run.tutorial.step + ' / complete ' + game.run.tutorial.complete);
+
+  // Raging tide: every third rise takes two layers, warns five seconds out and surfaces a shard.
+  game.start();
+  game.setShards(game.run.shardGoal);
+  step(Math.ceil(131 * 60));
+  check('the raging tide is announced five seconds ahead',
+    game.run.ragingSoon && document.getElementById('banner').textContent === 'RAGING TIDE!',
+    document.getElementById('banner').textContent);
+  step(Math.ceil(5 * 60));
+  check('the raging tide takes two layers at once', game.tide.state.height === 4, game.tide.state.height);
+  check('the raging tide leaves a bonus shard on the surface',
+    world.shards.some((entry) => entry.bonus && entry.alive),
+    world.shards.filter((entry) => entry.bonus).length + ' surfaced');
+
+  // A Beacon with nothing tide-proof under it does not survive its surge.
+  game.start();
+  const bareBeacon = render.beacon;
+  game.player.x = bareBeacon.x + 0.5;
+  game.player.y = bareBeacon.y - 1.6;
+  game.player.z = bareBeacon.z + 0.5;
+  game.player.vy = 0;
+  game.setShards(game.run.shardGoal);
+  step(1);
+  check('a bare Beacon still starts its surge', game.run.surge.active, game.run.surge.active);
+  step(Math.ceil(20.1 * 60));
+  check('an unshielded Beacon is lost to the surge',
+    game.run.mode === 'lost', game.run.mode + ' ' + game.run.endReason);
+
+  // The live shard hint: on from the first frame, a distance and never a bearing, and it falls as the
+  // walker closes in.
+  game.start();
+  step(1);
   const hintNode = document.getElementById('shard-hint');
-  const hintText = hintNode.textContent;
-  check('the proximity hint pulses on the HUD', hintNode.classList.contains('on'), hintText);
+  const firstHint = hintNode.textContent;
+  check('the live hint is on from the first frame', hintNode.classList.contains('on'), firstHint);
   check('the hint reports a distance',
-    hintText.indexOf('Nearest shard: ') === 0 && hintText.indexOf(' blocks away') > 0,
-    hintText);
+    firstHint.indexOf('Nearest shard: ') === 0
+      && firstHint.indexOf(' block') > 0 && firstHint.indexOf(' away') > 0,
+    firstHint);
+  const distanceOf = () => Number(/(\\d+)/.exec(hintNode.textContent)?.[1] ?? NaN);
+  const startDistance = distanceOf();
+  const liveShard = world.shards.find((entry) => entry.alive);
+  for (let y = liveShard.y + 1; y <= liveShard.y + 4; y += 1) world.set(liveShard.x, y, liveShard.z, 0);
+  game.player.x = liveShard.x + 0.5;
+  game.player.y = liveShard.y + 3;
+  game.player.z = liveShard.z + 0.5;
+  game.player.vy = 0;
+  step(2);
+  check('the hint falls as the walker closes in',
+    Number.isFinite(startDistance) && distanceOf() < startDistance && distanceOf() <= 4,
+    startDistance + ' -> ' + distanceOf());
+  const hintText = hintNode.textContent;
   const directionWords = ['north', 'south', 'east', 'west', 'left', 'right', 'ahead', 'behind', 'toward', 'towards'];
   const hintLower = hintText.toLowerCase();
   const hasDirectionWord = directionWords.some((word) => hintLower.indexOf(word) !== -1);
@@ -286,17 +406,19 @@ const CHECKS = `(() => {
       || (code >= 0x25b2 && code <= 0x25bc);
   });
   check('the hint never reports a direction', !hasDirectionWord && !hasArrow, hintText);
-  check('the hint fades again between pulses', (() => {
+  check('the hint stays live instead of flashing every ten seconds', (() => {
     step(Math.ceil(9 * 60));
-    return !hintNode.classList.contains('on');
+    return hintNode.classList.contains('on') && !!hintNode.textContent;
   })(), hintNode.textContent);
 
   // The next-layer preview names the layer the sea takes next, and follows a rise.
+  game.start();
+  step(1);
   check('the next layer preview is on the HUD',
     game.run.nextLayer === 1
       && document.getElementById('next-layer').textContent.indexOf('next layer +1') === 0,
     document.getElementById('next-layer').textContent);
-  step(Math.ceil(31 * 60));
+  step(Math.ceil(46 * 60));
   check('the preview moves up with the tide',
     game.tide.state.height === 1 && game.run.nextLayer === 2,
     'height ' + game.tide.state.height + ', preview +' + game.run.nextLayer);

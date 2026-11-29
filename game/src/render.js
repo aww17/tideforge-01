@@ -7,6 +7,10 @@
 // visible from anywhere on the island, and standing under it turns the whole frame to deep water.
 // Two small stage-aware marks sit on top of that: the water darkens a little for each later stage,
 // and a faint amber sheet hangs one layer above the sea to show where it goes next.
+//
+// The round's juice lives here too: the sea surface rolls with a second, faster chop, a pickup or a
+// rise gives the camera a short shake, a floating "+N" sprite carries the score up from the shard,
+// and a Beacon surge raises a cone of light under the crystal so the climax has a silhouette.
 
 import { AIR, BLOCK_TYPES, LEAFPUFF, SUNSHARD, SUNSTONE } from './blocks.js';
 import { MAX_Y, SEA_LEVEL, SIZE } from './world.js';
@@ -189,6 +193,28 @@ export function createRender(canvas, world) {
   nextLayerSheet.visible = false;
   scene.add(nextLayerSheet);
 
+  // --- The Beacon surge ------------------------------------------------------------------------
+  // A cone of light under the crystal while the surge runs: the sea climbing at the Beacon, made
+  // visible from anywhere on the island. It is the alarm's shape, not a new rule.
+  const surgeMaterial = new THREE.MeshBasicMaterial({
+    color: 0xffa863,
+    transparent: true,
+    opacity: 0.12,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const surgeColumn = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.6, 2.8, BEACON.y, 20, 1, true),
+    surgeMaterial,
+  );
+  surgeColumn.position.set(BEACON.x, BEACON.y / 2, BEACON.z);
+  surgeColumn.visible = false;
+  scene.add(surgeColumn);
+  let surgeActive = false;
+  let surgeProgress = 0;
+  let shake = 0;
+
   // --- The island -------------------------------------------------------------------------------
   const meshes = new Map();
   for (let type = 1; type < BLOCK_TYPES.length; type += 1) {
@@ -271,6 +297,58 @@ export function createRender(canvas, world) {
   const effects = [];
   const melts = [];
   const splashes = [];
+  const pops = [];
+
+  /**
+   * A floating "+N" at the point it was earned: a canvas sprite that rises and fades. It is drawn
+   * into a texture rather than into the DOM, so it sits at the shard's own place in the world.
+   */
+  function spawnScorePop(x, y, z, text, color = '#ffd98a') {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 96;
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    context.font = '700 58px "Segoe UI", system-ui, sans-serif';
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    context.lineWidth = 10;
+    context.strokeStyle = 'rgba(10, 18, 32, 0.85)';
+    context.strokeText(text, 128, 50);
+    context.fillStyle = color;
+    context.fillText(text, 128, 50);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.needsUpdate = true;
+    const material = new THREE.SpriteMaterial({
+      map: texture,
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+    });
+    const sprite = new THREE.Sprite(material);
+    sprite.position.set(x, y, z);
+    sprite.scale.set(2.8, 1.05, 1);
+    scene.add(sprite);
+    pops.push({ sprite, age: 0, life: 1.4 });
+  }
+
+  function updatePops(dt) {
+    for (let i = pops.length - 1; i >= 0; i -= 1) {
+      const pop = pops[i];
+      pop.age += dt;
+      const t = pop.age / pop.life;
+      if (t >= 1) {
+        scene.remove(pop.sprite);
+        pop.sprite.material.map?.dispose();
+        pop.sprite.material.dispose();
+        pops.splice(i, 1);
+        continue;
+      }
+      pop.sprite.position.y += dt * 1.5;
+      pop.sprite.material.opacity = 1 - t * t;
+      pop.sprite.scale.set(2.8 * (1 + t * 0.16), 1.05 * (1 + t * 0.16), 1);
+    }
+  }
 
   function spawnDebris(x, y, z, color, count, power, life) {
     for (let i = 0; i < count; i += 1) {
@@ -378,6 +456,7 @@ export function createRender(canvas, world) {
   function updateEffects(dt) {
     updateMelts(dt);
     updateSplashes(dt);
+    updatePops(dt);
     for (let i = effects.length - 1; i >= 0; i -= 1) {
       const fx = effects[i];
       fx.age += dt;
@@ -414,6 +493,24 @@ export function createRender(canvas, world) {
       splash.mesh.material.dispose();
     }
     splashes.length = 0;
+    for (const pop of pops) {
+      scene.remove(pop.sprite);
+      pop.sprite.material.map?.dispose();
+      pop.sprite.material.dispose();
+    }
+    pops.length = 0;
+  }
+
+  /** A short camera shake: a pickup, a rise, a spent anchor. Capped so it never stops being juice. */
+  function addShake(amount) {
+    shake = Math.min(0.9, shake + Math.max(0, amount));
+  }
+
+  /** Show the surge's cone of light under the crystal, and how far through the surge we are. */
+  function setSurge(active, progress = 0) {
+    surgeActive = !!active;
+    surgeProgress = Math.max(0, Math.min(1, progress));
+    surgeColumn.visible = surgeActive;
   }
 
   // --- Sea animation ----------------------------------------------------------------------------
@@ -443,9 +540,12 @@ export function createRender(canvas, world) {
     for (let i = 0; i < seaArray.length; i += 3) {
       const x = seaRest[i];
       const z = seaRest[i + 2];
+      // Two crossing swells plus a faster chop: the surface is always visibly moving.
       seaArray[i + 1] = seaY
-        + Math.sin(x * 0.045 + seaTime * 0.9) * 0.34
-        + Math.cos(z * 0.032 - seaTime * 0.7) * 0.42;
+        + Math.sin(x * 0.045 + seaTime * 1.15) * 0.5
+        + Math.cos(z * 0.032 - seaTime * 0.85) * 0.6
+        + Math.sin((x + z) * 0.062 - seaTime * 1.7) * 0.24
+        + Math.cos(x * 0.11 + z * 0.09 + seaTime * 2.1) * 0.11;
     }
     position.needsUpdate = true;
 
@@ -542,6 +642,26 @@ export function createRender(canvas, world) {
   function render(elapsed) {
     if (dirty) rebuild();
 
+    // Surge: the Beacon's cone climbs, the light turns to alarm orange, and the whole frame shakes
+    // a little harder as the clock runs out.
+    if (surgeActive) {
+      surgeColumn.rotation.y = elapsed * 1.8;
+      surgeMaterial.opacity = 0.1 + surgeProgress * 0.2 + (Math.sin(elapsed * 8) + 1) * 0.035;
+      beaconLight.color.setHex(0xff8a4c);
+      beaconLight.intensity += Math.sin(elapsed * 15) * 0.5 + shake * 2;
+      crystal.rotation.y = elapsed * 2.4;
+    } else {
+      beaconLight.color.setHex(0xffc466);
+    }
+
+    // A short decaying shake, applied after the loop has placed the camera and undone next frame.
+    if (shake > 0.001) {
+      camera.position.x += Math.sin(elapsed * 53) * shake * 0.32;
+      camera.position.y += Math.cos(elapsed * 61) * shake * 0.26;
+      camera.position.z += Math.sin(elapsed * 47 + 1.7) * shake * 0.32;
+      shake = Math.max(0, shake * 0.86);
+    }
+
     const under = underwater();
     if (under) {
       scene.fog.color.setHex(DEEP_FOG);
@@ -591,6 +711,9 @@ export function createRender(canvas, world) {
     snapSea,
     spawnDebris,
     spawnMelt,
+    spawnScorePop,
+    addShake,
+    setSurge,
     riseSplash,
     setBeaconPowered,
     underwater,

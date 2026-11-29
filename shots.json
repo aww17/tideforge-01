@@ -6,7 +6,7 @@
     "wait": 250,
     "stage": 2,
     "quality": 92,
-    "note": "cover: stage 2's sea, five layers drowned, a Sunstone tower in it"
+    "note": "cover: stage 2's sea, five layers drowned, a Sunstone tower with anchors at its footing"
   },
   {
     "name": "2-title.jpg",
@@ -14,7 +14,7 @@
     "size": "1280x800",
     "wait": 150,
     "stage": 1,
-    "note": "the title screen: the loop, the stages and the controls"
+    "note": "the title screen: the loop, the surge, the anchor key and the controls"
   },
   {
     "name": "3-dig.jpg",
@@ -22,7 +22,7 @@
     "size": "1280x800",
     "wait": 250,
     "stage": 1,
-    "note": "the opening dig, with the stage line and a proximity pulse"
+    "note": "the opening dig, with the stage line, the live shard hint and the first tutorial step"
   },
   {
     "name": "4-win.jpg",
@@ -31,6 +31,6 @@
     "wait": 400,
     "stage": 1,
     "quality": 92,
-    "note": "the stage-clear card: full set, carried score, next stage's numbers"
+    "note": "the stage-clear card after a survived surge: perfect-stage bonus, carried score, next numbers"
   }
 ]

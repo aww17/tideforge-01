@@ -8,6 +8,10 @@
 // Under all of it sits an adaptive bed: two detuned oscillators and a filter that follow the stage and
 // the clock. It starts quiet, sinks a little with every stage, and pushes forward in the last ten
 // seconds before a rise — then drops to a hush while a Tide Charm holds the sea.
+//
+// The round's louder moments live here too: the shard chime climbs with the streak, the raging tide
+// gets its own two-note klaxon and heavier wave, the anchor snaps when it spends itself, and the
+// Beacon surge has an alarm that resolves into an open chord when it is survived.
 
 export function createAudio() {
   let context = null;
@@ -194,11 +198,55 @@ export function createAudio() {
         tone(frequency, 0.22, { type: 'sine', gain: 0.08, delay: index * 0.03 });
       });
     },
-    shardChime() {
+    /**
+     * The pickup chime. Its pitch climbs a semitone per streak step, so a run of quick shards is
+     * audible as a rising phrase rather than the same bell three times.
+     */
+    shardChime(streak = 1) {
+      const lift = Math.pow(2, Math.min(7, Math.max(0, Math.round(streak) - 1)) / 12);
       [880, 1174.7, 1568].forEach((frequency, index) => {
-        tone(frequency, 0.55, { type: 'sine', gain: 0.22, delay: index * 0.07 });
+        tone(frequency * lift, 0.55, { type: 'sine', gain: 0.22, delay: index * 0.07 });
       });
-      tone(261.6, 0.4, { type: 'triangle', gain: 0.12 });
+      tone(261.6 * lift, 0.4, { type: 'triangle', gain: 0.12 });
+    },
+    /** The anchor spends itself: a heavy snap and a low settle, so a held column is heard. */
+    anchorHold() {
+      noise(0.18, 520, 0.4, 'bandpass');
+      tone(146.8, 0.5, { type: 'triangle', gain: 0.26, slideTo: 110 });
+      tone(293.7, 0.35, { type: 'sine', gain: 0.1, delay: 0.05 });
+    },
+    /** Five seconds before a raging tide: a rising two-note klaxon, unlike the ordinary swell. */
+    ragingWarn() {
+      [233.1, 233.1, 349.2].forEach((frequency, index) => {
+        tone(frequency, 0.34, { type: 'square', gain: 0.09, delay: index * 0.3 });
+      });
+      noise(0.45, 900, 0.16, 'bandpass', 0.3);
+    },
+    /** The double wave itself: a bigger, faster version of the ordinary rise. */
+    ragingRise() {
+      noise(1.3, 240, 0.6, 'lowpass');
+      tone(72, 1.2, { type: 'sawtooth', gain: 0.32, slideTo: 32 });
+      noise(0.9, 1600, 0.24, 'highpass', 0.12);
+    },
+    /** The Beacon's surge alarm: three urgent klaxons over a deep rumble. */
+    surgeAlarm() {
+      [0, 0.42, 0.84].forEach((delay) => {
+        tone(392, 0.34, { type: 'square', gain: 0.12, delay });
+        tone(261.6, 0.34, { type: 'sawtooth', gain: 0.1, delay: delay + 0.02 });
+      });
+      noise(2.2, 180, 0.4, 'lowpass');
+    },
+    /** The surge is survived: the alarm resolves into an open chord. */
+    surgeClear() {
+      [329.6, 415.3, 493.9, 659.3].forEach((frequency, index) => {
+        tone(frequency, 1.2, { type: 'triangle', gain: 0.16, delay: index * 0.1 });
+      });
+    },
+    /** A perfect stage: a bright little run over the stage-clear flourish. */
+    perfectBonus() {
+      [1046.5, 1318.5, 1568, 2093].forEach((frequency, index) => {
+        tone(frequency, 0.6, { type: 'sine', gain: 0.12, delay: index * 0.08 });
+      });
     },
     /** An anvil: brass thump plus a bright ring, for a successful craft. */
     forgeClang() {

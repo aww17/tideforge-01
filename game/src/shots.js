@@ -5,12 +5,12 @@
 //
 //   1-tide   the cover: stage 2's darker sea, five layers drowned, a Sunstone tower standing in it
 //   2-title  the title screen over the untouched island
-//   3-dig    the opening move: a pit with Sunshards in it, the stage line, and a proximity pulse
-//   4-win    the Beacon touched with a full set, so the stage-clear card and the carried score show
+//   3-dig    the opening move: a pit with Sunshards in it, the live hint and the first tutorial step
+//   4-win    the Beacon touched, its surge resolved, so the clear card (and a perfect stage) shows
 //
 // The names here are the query values; shots.json maps them to the four files in screenshots/.
 
-import { CLOUDWOOD, CRAGSTONE, LEAFPUFF, LOAM, MEADOW, SUNSHARD, SUNSTONE, stagePlan } from './blocks.js';
+import { ANCHOR, CLOUDWOOD, CRAGSTONE, LEAFPUFF, LOAM, MEADOW, SUNSHARD, SUNSTONE, stagePlan } from './blocks.js';
 import { MODE_TITLE } from './game.js';
 import { EYE_HEIGHT } from './player.js';
 
@@ -158,6 +158,8 @@ export function stageShot(name, game) {
     game.forceTide(tideHeight, (tideHeight + 1) * plan.interval - 7);
     game.setShards(1);
     game.hint();
+    // The first tutorial prompt, as stage 1 opens it: the still shows what a new player is told.
+    game.tutorial();
     game.toast('Sunshards in the rock — dig before the tide', 'good');
     render.markDirty();
     aimCamera(render.camera, player);
@@ -186,13 +188,22 @@ export function stageShot(name, game) {
     player.yaw = yawTo(player.x, player.z, cx + 0.3, cz + 0.5);
     player.pitch = 0.02;
 
+    // Sunstone under the crystal: the shield the surge reads, and what makes a perfect stage still.
+    for (let ox = -1; ox <= 1; ox += 1) {
+      for (let oz = -1; oz <= 1; oz += 1) put(world, cx + ox, 27, cz + oz, SUNSTONE);
+    }
+
     const firstStage = stagePlan(1);
     game.forceTide(5, 5 * firstStage.interval + 6);
     game.setShards(firstStage.shardGoal);
     game.setCharms(1);
+    // The still is a perfect stage: no shard lost on the way to this Beacon.
+    game.run.drowned = 0;
     render.markDirty();
-    // One real frame at the crystal with a full set: the rules clear the stage and show the card.
+    // One real frame at the crystal lights the Beacon and starts the surge; resolving it is the
+    // stage clear the card shows (the same path the game takes when the twenty seconds run out).
     game.update(0, IDLE);
+    game.resolveSurge();
     game.paint();
 
     // Then stand back along the bridge for the still: the lit Beacon sits in the left of the frame,
@@ -235,6 +246,9 @@ export function stageShot(name, game) {
   const sz2 = 25;
   pillar(world, sx2, sz2, 1, 9, SUNSTONE);
   put(world, sx2, 10, sz2, LEAFPUFF);
+  // And an Anchor at the tower's footing: the round's new block, armed at the waterline.
+  put(world, tx, base, tz, ANCHOR);
+  put(world, tx + 1, base, tz, ANCHOR);
 
   player.x = tx + 3.5;
   player.z = tz + 0.5;
