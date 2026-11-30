@@ -358,6 +358,19 @@ const CHECKS = `(() => {
   check('the Anchor is bound to Q, not to the A strafe key',
     anchorKey && anchorKey.textContent === 'Q' && /Q anchor/.test(helpText) && !/tap A/.test(helpText),
     (anchorKey ? anchorKey.textContent : 'no row') + ' / ' + helpText.replace(/\s+/g, ' ').trim());
+  // Drive the shipped key handler, not just the table: a quick A tap must strafe and queue no
+  // forge, while Q must queue the Anchor. This is the regression the player found.
+  const inputHandle = window.__tideforge.input;
+  window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyA' }));
+  const strafeLeft = inputHandle.move().strafe;
+  window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyA' }));
+  const aCraft = inputHandle.takeCraft();
+  window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyQ' }));
+  const qCraft = inputHandle.takeCraft();
+  window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyQ' }));
+  check('the real key handler strafes on A and forges the Anchor only on Q',
+    strafeLeft === -1 && aCraft === null && qCraft === 'anchor',
+    'strafe ' + strafeLeft + ', A queued ' + aCraft + ', Q queued ' + qCraft);
   step(1, { craft: 'anchor' });
   check('the Anchor forge makes an anchor from Cragstone and Loam',
     game.inventory[ANCHOR] === 1 && game.run.anchors === 1, game.inventory[ANCHOR] + ' anchors');

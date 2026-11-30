@@ -77,6 +77,9 @@ function runShot(name) {
 
 function runGame() {
   const input = createInput(canvas);
+  // The console handle exposes the input too, so the checks can prove the real key handler sends A
+  // to strafe and only Q to the Anchor forge (the FIX 1 regression).
+  window.__tideforge.input = input;
 
   // A pause card, shown whenever a live run has lost the pointer lock.
   const pause = document.createElement('div');
