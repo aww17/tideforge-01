@@ -45,7 +45,7 @@
 
   #stats {
     position: absolute; top: 22px; left: 24px;
-    display: flex; flex-direction: column; gap: 10px; width: 196px;
+    display: flex; flex-direction: column; gap: 10px; width: 218px;
   }
   .stat { padding: 10px 16px 11px; min-width: 148px; }
   #shards { color: var(--amber); }
@@ -78,6 +78,15 @@
     color: rgba(180, 230, 225, 0.5);
   }
   #anchor-line.ready { color: var(--teal); }
+  #build-line {
+    margin: 6px 0 0; font-size: 11px; line-height: 1.45; letter-spacing: 0.03em;
+    color: rgba(255, 236, 205, 0.72);
+  }
+  #build-line.above { color: var(--teal); }
+  #landmark-line {
+    margin: 5px 0 0; font-size: 9.5px; line-height: 1.45; letter-spacing: 0.05em;
+    text-transform: uppercase; color: rgba(255, 214, 160, 0.48);
+  }
 
   /* Stage 1's tutorial prompts sit under the tide clock, out of the way of the crosshair. */
   #tutorial {
@@ -142,7 +151,7 @@
     color: rgba(255, 226, 183, 0.7);
   }
   #tide-clock {
-    font-size: 54px; line-height: 1.02; font-weight: 800; letter-spacing: 0.04em;
+    font-size: 64px; line-height: 1.0; font-weight: 800; letter-spacing: 0.04em;
     color: #fff7e8; text-shadow: 0 0 24px rgba(255, 180, 80, 0.45);
     font-variant-numeric: tabular-nums;
   }
@@ -175,7 +184,7 @@
     display: flex; gap: 8px;
   }
   .slot {
-    position: relative; width: 76px; padding: 8px 5px 6px; display: flex; flex-direction: column;
+    position: relative; width: 62px; padding: 8px 3px 6px; display: flex; flex-direction: column;
     align-items: center; gap: 5px; cursor: default;
     background: var(--panel); border: 1px solid var(--stroke); border-radius: 12px;
     color: #f4e7d4; font-family: inherit; transition: transform 0.12s ease, border-color 0.12s ease;
@@ -185,8 +194,11 @@
     box-shadow: 0 0 0 1px var(--amber), 0 12px 26px rgba(255, 160, 60, 0.28);
   }
   .slot.empty { opacity: 0.5; }
-  .slot.charm { width: 92px; border-color: rgba(111, 240, 216, 0.4); }
+  .slot.charm { width: 82px; border-color: rgba(111, 240, 216, 0.4); }
   .slot.charm.ready { border-color: var(--teal); box-shadow: 0 0 0 1px rgba(111, 240, 216, 0.5); }
+  .slot.tool { width: 92px; border-color: rgba(255, 198, 92, 0.36); }
+  .slot.tool.ready { border-color: var(--amber); box-shadow: 0 0 0 1px rgba(255, 198, 92, 0.55); }
+  .slot.tool .count { color: var(--teal); }
   .slot .key { position: absolute; top: 3px; left: 6px; font-size: 10px; color: rgba(255, 232, 200, 0.55); }
   .slot .swatch {
     width: 28px; height: 28px; border-radius: 7px; background: var(--swatch);
@@ -199,7 +211,7 @@
   .slot .count { position: absolute; right: 7px; top: 3px; font-size: 11px; font-weight: 700; color: var(--amber-soft); }
 
   #hint {
-    position: absolute; bottom: 26px; left: 24px; max-width: 292px;
+    position: absolute; bottom: 112px; left: 24px; max-width: 300px;
     padding: 9px 13px; border-radius: 12px;
     background: rgba(9, 18, 32, 0.55); border: 1px solid rgba(255, 212, 150, 0.16);
     font-size: 11.5px; line-height: 1.7; color: rgba(255, 238, 214, 0.74); letter-spacing: 0.03em;
@@ -208,7 +220,7 @@
 
   /* --------------------------------------------------------------- Forge */
   #forge {
-    position: absolute; bottom: 26px; right: 24px; width: 262px;
+    position: absolute; bottom: 112px; right: 24px; width: 272px;
     padding: 10px 12px 11px; border-radius: 12px;
     background: rgba(9, 18, 32, 0.6); border: 1px solid rgba(255, 212, 150, 0.2);
   }
@@ -385,6 +397,8 @@
       <p id="risk">Shards about to drown</p>
       <p id="shard-hint" aria-live="polite"></p>
       <p id="anchor-line">Anchors 0 ready</p>
+      <p id="build-line">Tower 0 m · Beacon y=30 · safe line +0</p>
+      <p id="landmark-line"></p>
     </div>
     <div class="stat panel"><span class="label">Height above sea</span><span class="value" id="height">0 m</span></div>
   </div>
@@ -414,12 +428,12 @@
 
   <div id="hint">
     <b>WASD</b> walk &middot; <b>Shift</b> run &middot; <b>Space</b> jump &middot; <b>F</b> build up<br>
-    <b>Left</b> mine &middot; <b>Right</b> place &middot; <b>1-7</b> block &middot; <b>Z</b>/<b>X</b> forge<br>
-    <b>tap A</b> anchor &middot; <b>T</b> hold tide &middot; <b>R</b> restart &middot; <b>M</b> mute
+    <b>Left</b> mine &middot; <b>Right</b> place &middot; <b>1-0</b> block &middot; <b>Z</b>/<b>X</b> forge<br>
+    <b>C</b> pick &middot; <b>tap A</b> anchor &middot; <b>V</b> stepstone &middot; <b>T</b> hold tide &middot; <b>R</b> restart &middot; <b>M</b> mute
   </div>
 
   <div id="forge">
-    <span class="label">The forge</span>
+    <span class="label">The forge &middot; always open &middot; cost (your count)</span>
   </div>
 
   <div id="toast"></div>
@@ -431,17 +445,18 @@
   <div class="card">
     <div class="eyebrow">A floating island &middot; a luminous tide</div>
     <h1>TIDEFORGE</h1>
-    <p class="goal">Dig a full set of <b>Sunshards</b> out of the low rock, forge them a tower of Sunstone, and touch the Beacon. The Beacon answers with a <b>20-second surge</b> — outlast it and the stage clears. Clearing a stage starts the next, harder one on a new island.</p>
-    <p class="twist">Every stage beat the sea climbs one whole layer of the island and dissolves it. Anything you place above the waterline hardens into <b>Sunstone</b> and holds; an <b>Anchor</b> holds a whole column for one rise. Every third rise is a <b>raging tide</b> that takes two layers and leaves a shard on the surface. Sunshards still buried when the water reaches them drown, and the HUD calls out how far the nearest one is — but never which way.</p>
+    <p class="goal">Dig a full set of <b>Sunshards</b> out of the low rock, build a tower of <b>Sunstone</b> and <b>Stepstone</b> above the rising sea, and touch the Beacon at <b>y=30</b>. The Beacon answers with a <b>20-second surge</b> — outlast it and the stage clears. Clearing a stage starts the next, harder one on a new island.</p>
+    <p class="twist">Every stage beat the sea climbs one whole layer of the island and dissolves it. Anything you place above the waterline hardens into <b>Sunstone</b> with a visible flash; an <b>Anchor</b> holds a whole column for one rise. Every third rise is a <b>raging tide</b> that takes two layers and leaves a shard on the surface. Mine the warm <b>Emberstone</b> band and the rare <b>Deepglass</b>, forge the <b>Sunstone Pick</b> to mine faster and reach the deep ore, and follow the amber glints on rock that touches a buried shard. The HUD gives the nearest shard's distance — but never which way.</p>
     <div class="keys">
       <span><b>WASD</b>walk</span><span><b>Shift</b>run</span><span><b>Space</b>jump</span>
       <span><b>Mouse</b>look</span><span><b>LMB</b>mine</span><span><b>RMB</b>place</span>
-      <span><b>F</b>build up</span><span><b>1-7</b>block</span><span><b>Z</b>forge stone</span>
-      <span><b>X</b>forge charm</span><span><b>A</b>anchor</span><span><b>T</b>hold tide</span>
-      <span class="wide"><b>Enter</b>skips a stage-clear card &middot; the hint gives a distance, never a direction &middot; a perfect stage pays a free charm</span>
+      <span><b>F</b>build up</span><span><b>1-0</b>block</span><span><b>Z</b>forge stone</span>
+      <span><b>X</b>forge charm</span><span><b>C</b>forge pick</span><span><b>V</b>stepstone</span>
+      <span><b>tap A</b>anchor</span><span><b>T</b>hold tide</span><span><b>R</b>restart</span>
+      <span class="wide"><b>Enter</b>skips a stage-clear card &middot; amber glints mark rock beside a buried shard &middot; the hint gives a distance, never a direction &middot; a perfect stage pays a free charm</span>
     </div>
     <button class="cta" id="play" type="button">Click to play</button>
-    <div class="foot">Stage 1: 6 Sunshards &middot; survive the surge &middot; the score carries &middot; M mutes</div>
+    <div class="foot">Stage 1: 6 Sunshards &middot; mine, craft, build above the waterline &middot; survive the surge &middot; M mutes</div>
   </div>
 </div>
 
@@ -453,6 +468,7 @@
       <div><span class="k">Shards</span><span class="v" id="clear-shards">6 / 6</span></div>
       <div><span class="k">Next tide</span><span class="v" id="clear-tide">35 s</span></div>
       <div><span class="k">Next shards</span><span class="v" id="clear-goal">7</span></div>
+      <div><span class="k">Tower</span><span class="v" id="clear-tower">0 m</span></div>
       <div><span class="k">Score</span><span class="v" id="clear-score">0</span></div>
     </div>
     <p id="clear-perfect"></p>

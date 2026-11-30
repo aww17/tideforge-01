@@ -45,6 +45,8 @@ export function createTide(world, render, audio, hooks = {}) {
     swellPlayed: false,
     melted: 0,
     drowned: 0,
+    // The size of the last layer the sea took: the HUD's tide readout and the swell share this.
+    lastMelted: 0,
     // The current stage's beat, in seconds per layer. The game sets it when a stage begins.
     interval: TIDE_INTERVAL,
     untilRise: TIDE_INTERVAL,
@@ -117,8 +119,14 @@ export function createTide(world, render, audio, hooks = {}) {
     }
 
     state.melted += doomed.length;
+    state.lastMelted = doomed.length;
     if (doomed.length > 0) render.markDirty();
-    if (drowned > 0 && hooks.onShardLost) hooks.onShardLost(drowned, layer);
+    if (drowned > 0) {
+      // A drowned Sunshard is a loss the sea should be felt making: a splash of amber debris and a
+      // shake, so the toast and the swell agree about what just happened.
+      render.addShake(0.12 + drowned * 0.05);
+      if (hooks.onShardLost) hooks.onShardLost(drowned, layer);
+    }
     if (held.size > 0) {
       state.anchorsSpent += held.size;
       if (hooks.onAnchorHold) hooks.onAnchorHold(held.size, layer);
@@ -175,6 +183,7 @@ export function createTide(world, render, audio, hooks = {}) {
     state.swellPlayed = false;
     state.melted = 0;
     state.drowned = 0;
+    state.lastMelted = 0;
     state.rises = 0;
     state.ragingSoon = false;
     state.raging = false;

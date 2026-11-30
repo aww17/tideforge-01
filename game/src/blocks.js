@@ -1,6 +1,11 @@
-// The eight materials Tideforge is made of. There are no textures: each block carries a top, side
+// The twelve materials Tideforge is made of. There are no textures: each block carries a top, side
 // and bottom colour, painted into the mesh as vertex colours, so a block reads as lit from above
-// without a single image file. Sunshard and Sunstone add a little emissive glow of their own.
+// without a single image file. Sunshard and Sunstone add a little emissive glow of their own, and
+// the two mining tiers this round adds glow with them: Emberstone warm, Deepglass cold.
+//
+// Mining is now a tier ladder: every block carries a hardness, the Sunstone Pick multiplies it down,
+// and Deepglass refuses a bare hand outright. Stepstone is the cheap platform block a tower is
+// actually built out of.
 //
 // Three of them behave differently from the rest:
 //   Sunstone  the only block the tide cannot take. Any block you place above the waterline
@@ -21,6 +26,11 @@ export const LEAFPUFF = 6;
 export const SUNSTONE = 7;
 export const DROWNED = 8;
 export const ANCHOR = 9;
+// The deeper-mining tiers this round adds: a warm mid-layer ore, a rare low-layer glass, and the
+// cheap platform block every tower is actually built out of.
+export const EMBERSTONE = 10;
+export const DEEPGLASS = 11;
+export const STEPSTONE = 12;
 
 /** Indexed by block id, so BLOCK_TYPES[type] is the definition and AIR has none. */
 export const BLOCK_TYPES = [
@@ -34,13 +44,62 @@ export const BLOCK_TYPES = [
   { id: SUNSTONE, name: 'Sunstone', top: 0xf7d070, side: 0xeab13d, bottom: 0xc9902a, glow: 0.4 },
   { id: DROWNED, name: 'Drowned Rock', top: 0x24505e, side: 0x1b4050, bottom: 0x142f3d, glow: 0 },
   { id: ANCHOR, name: 'Anchor', top: 0x8fa2a9, side: 0x5d7078, bottom: 0x3d4d56, glow: 0.14 },
+  { id: EMBERSTONE, name: 'Emberstone', top: 0xd8733f, side: 0xb4552e, bottom: 0x8a3d20, glow: 0.32 },
+  { id: DEEPGLASS, name: 'Deepglass', top: 0x8fe0f0, side: 0x47a9cd, bottom: 0x236f92, glow: 0.5 },
+  { id: STEPSTONE, name: 'Stepstone', top: 0xcfc7b0, side: 0xb0a58b, bottom: 0x8b8069, glow: 0 },
 ];
+
+/**
+ * How long one block of each material takes in the hand, in seconds. The Sunstone Pick scales this
+ * down (see `breakTime`), which is the tool progression made audible and visible: a pick swings
+ * faster and rings higher. Deepglass sits last because it cannot be broken by hand at all.
+ */
+const HARDNESS = {
+  [MEADOW]: 0.13,
+  [LOAM]: 0.14,
+  [CRAGSTONE]: 0.2,
+  [SUNSHARD]: 0.16,
+  [CLOUDWOOD]: 0.15,
+  [LEAFPUFF]: 0.1,
+  [SUNSTONE]: 0.26,
+  [ANCHOR]: 0.22,
+  [EMBERSTONE]: 0.26,
+  [DEEPGLASS]: 0.34,
+  [STEPSTONE]: 0.16,
+};
+
+/** What the Sunstone Pick multiplies a break time by: noticeably faster, never instant. */
+export const PICK_SPEED = 0.45;
+
+/** Seconds one block takes, with or without the pick. */
+export function breakTime(type, hasPick = false) {
+  const base = HARDNESS[type] ?? 0.2;
+  return Math.max(0.05, base * (hasPick ? PICK_SPEED : 1));
+}
+
+/** Deepglass is the pick's gate: the lowest, richest layer will not yield to a bare hand. */
+export function needsPick(type) {
+  return type === DEEPGLASS;
+}
+
+/**
+ * The mining tier of a block, used for the crack pitch, the debris burst and the HUD line: 1 is
+ * ordinary rock and soil, 2 is the warm Emberstone band, 3 is the rare Deepglass and a Sunshard.
+ */
+export function oreTier(type) {
+  if (type === DEEPGLASS || type === SUNSHARD) return 3;
+  if (type === EMBERSTONE) return 2;
+  return 1;
+}
 
 /**
  * Slots 1-7 of the hotbar. Sunstone and Anchor start empty: both are forged, not mined. Sunstone is
  * the block the tide cannot take, and the Anchor holds a whole column for a single rise.
  */
-export const PLACEABLE = [MEADOW, LOAM, CRAGSTONE, CLOUDWOOD, LEAFPUFF, SUNSTONE, ANCHOR];
+export const PLACEABLE = [
+  MEADOW, LOAM, CRAGSTONE, CLOUDWOOD, LEAFPUFF,
+  STEPSTONE, EMBERSTONE, DEEPGLASS, SUNSTONE, ANCHOR,
+];
 
 /** Stage 1's numbers. From stage 2 on, `stagePlan` is the source of truth. */
 export const SHARD_GOAL = 6;
@@ -104,6 +163,22 @@ export const RECIPES = [
     blurb: 'holds one column for a rise',
     cost: [[CRAGSTONE, 2], [LOAM, 2]],
     gives: { type: ANCHOR, count: 1 },
+  },
+  {
+    id: 'pick',
+    key: 'C',
+    name: 'Sunstone Pick',
+    blurb: 'mines faster · required for Deepglass',
+    cost: [[SUNSTONE, 1], [CLOUDWOOD, 2]],
+    gives: { tool: 'pick' },
+  },
+  {
+    id: 'stepstone',
+    key: 'V',
+    name: 'Stepstone ×6',
+    blurb: 'cheap platform block',
+    cost: [[CRAGSTONE, 2]],
+    gives: { type: STEPSTONE, count: 6 },
   },
 ];
 

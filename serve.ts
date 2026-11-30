@@ -12,12 +12,28 @@
 // small JSON line, so scripts/shoot.mjs and scripts/verify.mjs can wait for a live server instead of
 // sleeping and hoping.
 
-import { createReadStream, statSync } from 'node:fs';
+import { createReadStream, readdirSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const gameRoot = resolve(fileURLToPath(new URL('./game', import.meta.url)));
+
+/** How many files this checkout's game/ holds: /__health reports it so a tool can prove the server
+ * is serving the same files it just edited, not a stale checkout on a neighbouring port. */
+function countGameFiles(dir: string): number {
+  let total = 0;
+  try {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      total += entry.isDirectory() ? countGameFiles(join(dir, entry.name)) : 1;
+    }
+  } catch {
+    return total;
+  }
+  return total;
+}
+const gameFileCount = countGameFiles(gameRoot);
+const startedAt = new Date().toISOString();
 
 const argv = process.argv.slice(2);
 const flag = (name: string): string | null => {
@@ -66,7 +82,13 @@ const server = createServer((request, response) => {
 
   // Readiness probe: no filesystem access, no game state, just proof that this process is serving.
   if (pathname === '/__health') {
-    const body = JSON.stringify({ ok: true, service: 'tideforge', game: gameRoot });
+    const body = JSON.stringify({
+      ok: true,
+      service: 'tideforge',
+      game: gameRoot,
+      files: gameFileCount,
+      started: startedAt,
+    });
     response.writeHead(200, {
       'content-type': 'application/json; charset=utf-8',
       'content-length': Buffer.byteLength(body),
@@ -95,6 +117,9 @@ const server = createServer((request, response) => {
   response.writeHead(200, {
     'content-type': MIME_TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream',
     'content-length': size,
+    // The file's own timestamp is honest about which edit is being served, while cache-control still
+    // keeps a development page from being cached at all.
+    'last-modified': new Date(statSync(file).mtimeMs).toUTCString(),
     // A game under development should never be served from a cache.
     'cache-control': 'no-store',
     // The page is one origin with one job; do not let a browser second-guess the types or leak the

@@ -4,8 +4,10 @@
 // The loop it enforces:
 //   mine  break Meadow, Loam, Cragstone, Cloudwood, Leafpuff
 //   dive  break down to the low rock for the buried Sunshards, before the tide's layer reaches them
-//   craft Z forges Sunstone from Cragstone and Loam, X forges a Tide Charm that holds the clock, and
-//         a tapped A forges an Anchor that holds a whole column for one rise
+//   craft Z forges Sunstone from Cragstone and Loam, X forges a Tide Charm that holds the clock,
+//         a tapped A forges an Anchor that holds a whole column for one rise, C forges the Sunstone
+//         Pick (faster mining, longer reach, and the only way through Deepglass), and V turns two
+//         Cragstone into six Stepstone, the cheap platform block a tower is built out of
 //   build F stacks the selected block under your feet, so a climb is a key held, not a puzzle
 //   survive the sea climbs one layer per beat and drowns what it finds; Sunstone stands, anchors
 //           hold a column once, and every third rise is a raging double wave
@@ -28,18 +30,26 @@ import {
   ANCHOR,
   BLOCK_TYPES,
   CHARM_SECONDS,
+  DEEPGLASS,
+  EMBERSTONE,
   PLACEABLE,
   RECIPES,
   SHARD_GOAL,
+  STEPSTONE,
   SUNSHARD,
   SUNSTONE,
+  breakTime,
   canAfford,
   costLabel,
   hardenedType,
   hintBand,
+  needsPick,
+  oreTier,
   stagePlan,
 } from './blocks.js';
 import {
+  PICK_REACH,
+  REACH,
   canOccupy,
   createPlayer,
   eyePosition,
@@ -66,9 +76,11 @@ const STARTING_BLOCKS = {
   5: 12,
   6: 8,
   7: 0,
+  [STEPSTONE]: 20,
 };
 
-const BREAK_COOLDOWN = 0.17;
+/** The bare-handed fallback when a material's own hardness is missing from the block table. */
+const BREAK_FALLBACK = 0.2;
 const PLACE_COOLDOWN = 0.2;
 const RAISE_COOLDOWN = 0.09;
 const BEACON_COOLDOWN = 1.4;
@@ -100,6 +112,9 @@ export function createGame({ world, render, audio, hud }) {
   let raiseTimer = 0;
   let beaconTimer = 0;
   let warnedBelowTide = false;
+  // The tool, not a block: once forged it stays equipped for the whole run.
+  let pick = false;
+  let lastBreakCooldown = BREAK_FALLBACK;
 
   const run = {
     mode: MODE_TITLE,
@@ -110,6 +125,11 @@ export function createGame({ world, render, audio, hud }) {
     elapsed: 0,
     height: world.spawn.y,
     heightReached: world.spawn.y,
+    towerHeight: 0,
+    safeLine: 0,
+    hasPick: false,
+    landmarks: [],
+    landmarksFound: [],
     tideHeight: 0,
     untilRise: TIDE_INTERVAL,
     tideHeld: 0,
@@ -245,6 +265,12 @@ export function createGame({ world, render, audio, hud }) {
 
   function refreshNumbers() {
     run.tideHeight = tide.state.height;
+    run.safeLine = tide.state.height;
+    // The building goal, in the same units the HUD prints: how far above the spawn surface the
+    // run's highest foot has been, against the Beacon at y=30 and the waterline right now.
+    run.towerHeight = Math.max(0, Math.round(run.heightReached - (world.spawn.y - 1)));
+    run.hasPick = pick;
+    run.landmarks = world.landmarks;
     run.tideHeld = tide.state.held;
     run.untilRise = tide.state.untilRise ?? TIDE_INTERVAL;
     run.warning = tide.state.warning;
@@ -293,7 +319,10 @@ export function createGame({ world, render, audio, hud }) {
     tide.reset(plan.interval);
     render.setStage(plan.stage);
     render.clearEffects();
+    render.setTool(false);
     render.markDirty();
+    pick = false;
+    lastBreakCooldown = BREAK_FALLBACK;
     for (const key of Object.keys(inventory)) inventory[key] = 0;
     Object.assign(inventory, STARTING_BLOCKS);
     run.mode = toPlay ? MODE_PLAY : MODE_TITLE;
@@ -317,6 +346,10 @@ export function createGame({ world, render, audio, hud }) {
     run.streakBonus = 0;
     run.nextLayer = 1;
     run.nextLayerShards = world.shardsInLayer(1);
+    run.towerHeight = 0;
+    run.safeLine = 0;
+    run.hasPick = false;
+    run.landmarksFound = [];
     run.anchors = 0;
     run.anchorsPlaced = 0;
     run.drowned = 0;
@@ -389,7 +422,7 @@ export function createGame({ world, render, audio, hud }) {
     run.carried += stageScore;
     run.mode = MODE_CLEAR;
     run.clearIn = 6;
-    run.endReason = `Stage ${run.stage} cleared with all ${run.shardGoal} Sunshards.`;
+    run.endReason = `All ${run.shardGoal} Sunshards carried to the Beacon at the top of the tower.`;
     refreshNumbers();
     hud.showGame(MODE_CLEAR);
     hud.showClear(run, stagePlan(run.stage + 1));
@@ -425,13 +458,24 @@ export function createGame({ world, render, audio, hud }) {
 
   function breakBlock(hit) {
     const type = world.get(hit.x, hit.y, hit.z);
-    if (type === AIR) return;
+    if (type === AIR) return false;
 
+    // Deepglass is the pick's gate: the message says exactly what is missing, and says where.
+    if (needsPick(type) && !pick) {
+      toast('Deepglass needs a Sunstone Pick — press C in the forge', 'danger');
+      audio.deny();
+      return false;
+    }
+
+    const tier = oreTier(type);
     world.set(hit.x, hit.y, hit.z, AIR);
     render.markDirty();
     const def = BLOCK_TYPES[type];
-    render.spawnDebris(hit.x, hit.y, hit.z, def.side, 7, 3.4, 0.55);
-    audio.breakPop();
+    // A richer burst and a higher ring for each tier: the crack stages and the pitch carry the
+    // difference between soil, Emberstone and Deepglass without a single new texture.
+    render.spawnDebris(hit.x, hit.y, hit.z, def.side, 7 + tier * 2, 3.4 + tier * 0.5, 0.55);
+    audio.crackHit(3, tier);
+    audio.oreBreak(tier);
     run.blocksMined += 1;
     run.tutorial.mined = true;
 
@@ -465,6 +509,7 @@ export function createGame({ world, render, audio, hud }) {
     } else if (inventory[type] !== undefined) {
       inventory[type] = Math.min(999, inventory[type] + 1);
     }
+    return true;
   }
 
   function placeBlock(hit) {
@@ -491,7 +536,11 @@ export function createGame({ world, render, audio, hud }) {
     render.markDirty();
     render.spawnDebris(x, y - 0.35, z, BLOCK_TYPES[placed].side, 3, 1.2, 0.35);
     audio.placeThunk();
-    if (placed !== type) audio.hardenSpark();
+    if (placed !== type) {
+      // The hardening flash: the block visibly snaps from its mined colour to Sunstone gold.
+      audio.hardenSpark();
+      render.spawnHardenFlash(x, y, z);
+    }
     if (placed === type && y <= tide.state.height && !warnedBelowTide) {
       warnedBelowTide = true;
       toast('Below the waterline nothing hardens — the next rise takes it', 'danger');
@@ -548,7 +597,10 @@ export function createGame({ world, render, audio, hud }) {
     render.markDirty();
     render.spawnDebris(cx, cy + 0.1, cz, BLOCK_TYPES[placed].side, 3, 1.0, 0.3);
     audio.placeThunk();
-    if (placed !== type) audio.hardenSpark();
+    if (placed !== type) {
+      audio.hardenSpark();
+      render.spawnHardenFlash(cx, cy, cz);
+    }
     return true;
   }
 
@@ -562,6 +614,17 @@ export function createGame({ world, render, audio, hud }) {
       return false;
     }
     for (const [type, count] of recipe.cost) inventory[type] -= count;
+    if (recipe.gives.tool === 'pick') {
+      // The tool is permanent and visible: a pick in the hand from this frame on, and the HUD's
+      // tool chip fills. Nothing else in the game is crafted just once.
+      pick = true;
+      render.setTool(true);
+      toast('Forged the Sunstone Pick — mine faster, and Deepglass will yield', 'good');
+      audio.pickForged();
+      run.tutorial.mined = true;
+      refreshNumbers();
+      return true;
+    }
     if (recipe.gives.type !== undefined) {
       inventory[recipe.gives.type] = Math.min(999, (inventory[recipe.gives.type] ?? 0) + recipe.gives.count);
       // Forging a block selects it, so the next F or right click spends what was just made.
@@ -695,6 +758,17 @@ export function createGame({ world, render, audio, hud }) {
     player.yaw -= controls.look.x * 0.0024;
     player.pitch = Math.max(-1.5, Math.min(1.5, player.pitch - controls.look.y * 0.0024));
     if (controls.slot >= 0) slot = controls.slot;
+    // A landmark is 'found' the first time the walker comes close: the HUD keeps the list, the toast
+    // names the place, and the motif is soft enough not to interrupt a dig.
+    for (const landmark of world.landmarks) {
+      if (run.landmarksFound.includes(landmark.name)) continue;
+      const reach = Math.hypot(player.x - (landmark.x + 0.5), player.y - landmark.y, player.z - (landmark.z + 0.5));
+      if (reach < 7) {
+        run.landmarksFound.push(landmark.name);
+        toast(`Landmark found: ${landmark.name}`, 'good');
+        audio.landmarkFound();
+      }
+    }
 
     breakTimer = Math.max(0, breakTimer - dt);
     placeTimer = Math.max(0, placeTimer - dt);
@@ -710,11 +784,22 @@ export function createGame({ world, render, audio, hud }) {
     tide.update(dt);
 
     const direction = lookDirection(player);
-    target = pickVoxel(world, eyePosition(player), direction);
+    // The pick's longer haft buys one more block of reach, so the tool changes how you stand.
+    target = pickVoxel(world, eyePosition(player), direction, pick ? PICK_REACH : REACH);
     render.setHighlight(target ? target.x : null, target ? target.y : 0, target ? target.z : 0);
+    // The crack overlay grows while the button is held and fades after a hit: three visible stages,
+    // and a block that needs the pick shows them turning red instead of gold.
+    const targetType = target ? world.get(target.x, target.y, target.z) : AIR;
+    const crack = target && breakTimer > 0
+      ? Math.max(0, 1 - breakTimer / Math.max(0.001, lastBreakCooldown))
+      : 0;
+    render.setCrack(target, crack, needsPick(targetType) && !pick);
     if (target && controls.break && breakTimer <= 0) {
-      breakBlock(target);
-      breakTimer = BREAK_COOLDOWN;
+      const broke = breakBlock(target);
+      lastBreakCooldown = broke
+        ? breakTime(targetType, pick)
+        : Math.max(0.3, breakTime(targetType, pick));
+      breakTimer = lastBreakCooldown;
     }
     if (target && controls.place && placeTimer <= 0) {
       placeBlock(target);
@@ -837,6 +922,16 @@ export function createGame({ world, render, audio, hud }) {
     },
     setSlot(next) {
       slot = Math.max(0, Math.min(PLACEABLE.length - 1, next));
+    },
+    /** Equip (or unequip) the Sunstone Pick: the staged stills use this to show the tool in hand. */
+    setPick(value = true) {
+      pick = !!value;
+      run.hasPick = pick;
+      render.setTool(pick);
+      refreshNumbers();
+    },
+    get hasPick() {
+      return pick;
     },
     setShards(count) {
       run.shards = count;

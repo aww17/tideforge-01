@@ -12,6 +12,10 @@ import { AIR } from './blocks.js';
 export const PLAYER_HALF = 0.32;
 export const PLAYER_HEIGHT = 1.8;
 export const EYE_HEIGHT = 1.62;
+// How far the crosshair reaches. The Sunstone Pick's longer haft buys one extra block of reach, so
+// the tool changes how the player stands as well as how fast the block yields.
+export const REACH = 6.5;
+export const PICK_REACH = 7.6;
 
 const GRAVITY = 26;
 const JUMP_SPEED = 8.2;

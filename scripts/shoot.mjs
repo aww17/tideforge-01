@@ -197,6 +197,7 @@ try {
     console.log(`wrote ${shot.file} (${bytes.length} bytes, ${shot.width}x${shot.height}) from "${title}" — ${stageLine}`);
     if (shot.note) console.log(`  scene: ${shot.note}`);
     if (parsed?.hint) console.log(`  hint: ${parsed.hint}`);
+    if (parsed?.pick) console.log(`  pick: in hand · tower ${parsed.tower ?? 0} m · safe line +${parsed.safeLine ?? 0}`);
     if (shot.stage && parsed && parsed.stage !== shot.stage) {
       console.log(`  warning: shots.json expects stage ${shot.stage}, the page staged ${parsed.stage}`);
     }

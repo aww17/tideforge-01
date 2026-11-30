@@ -47,6 +47,11 @@ function runShot(name) {
     shardGoal: game.run.shardGoal,
     hint: game.run.hintText || null,
     nextLayer: game.run.nextLayer,
+    // The final round's new state, so a re-shoot prints what the still shows (tool in hand, tower
+    // height) instead of only the stage and the hint.
+    pick: game.run.hasPick,
+    tower: game.run.towerHeight,
+    safeLine: game.run.safeLine,
   };
   let painted = 0;
   function paint() {

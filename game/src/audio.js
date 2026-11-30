@@ -12,6 +12,10 @@
 // The round's louder moments live here too: the shard chime climbs with the streak, the raging tide
 // gets its own two-note klaxon and heavier wave, the anchor snaps when it spends itself, and the
 // Beacon surge has an alarm that resolves into an open chord when it is survived.
+//
+// Mining has its own tier ladder in sound: each crack stage rises, the ore's tier sets the final
+// pitch (Emberstone warm, Deepglass bright), and forging the Sunstone Pick answers with one clean
+// brass note that is unlike any other craft.
 
 export function createAudio() {
   let context = null;
@@ -187,6 +191,29 @@ export function createAudio() {
     breakPop() {
       noise(0.16, 900 + Math.random() * 500, 0.5, 'highpass');
       tone(180 + Math.random() * 60, 0.12, { type: 'triangle', gain: 0.28, slideTo: 90 });
+    },
+    /** One crack stage of a block giving way: the pitch climbs with the stage and the ore's tier. */
+    crackHit(stage = 1, tier = 1) {
+      const lift = Math.pow(2, Math.min(3, Math.max(0, stage - 1)) / 12);
+      noise(0.07, 1500 * lift + tier * 220, 0.22, 'bandpass');
+      tone((300 + tier * 90) * lift, 0.08, { type: 'square', gain: 0.07, slideTo: 160 + tier * 40 });
+    },
+    /** A block breaking free: the higher the tier, the brighter the ring under the thud. */
+    oreBreak(tier = 1) {
+      noise(0.18, 700 + tier * 320, 0.42, 'highpass');
+      tone(150 + tier * 60, 0.18, { type: 'triangle', gain: 0.26, slideTo: 85 + tier * 25 });
+      if (tier > 1) tone(880 * tier, 0.2, { type: 'sine', gain: 0.08, delay: 0.02 });
+    },
+    /** The Sunstone Pick is forged: one clean brass note, then a picked harmonic over it. */
+    pickForged() {
+      noise(0.1, 2800, 0.22, 'bandpass');
+      tone(523.25, 0.45, { type: 'triangle', gain: 0.24, slideTo: 659.25 });
+      tone(1318.5, 0.55, { type: 'sine', gain: 0.1, delay: 0.06 });
+    },
+    /** Discovering a named landmark: a short, soft two-note motif under the ambience. */
+    landmarkFound() {
+      tone(587.3, 0.5, { type: 'sine', gain: 0.09 });
+      tone(880, 0.6, { type: 'sine', gain: 0.07, delay: 0.12 });
     },
     placeThunk() {
       noise(0.1, 420, 0.35, 'lowpass');

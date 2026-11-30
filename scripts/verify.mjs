@@ -5,7 +5,9 @@
 // They cover the stage ladder (a win hands over to a harder stage instead of ending the run, and the
 // score is carried), the live distance-only shard hint, the next-layer preview and the shard streak,
 // as well as the tide, the forge, the Beacon surge, the Anchor, the tutorial, the raging tide and the
-// perfect-stage bonus this round adds.
+// perfect-stage bonus this round adds. The final round's checks add the mining tiers (both ores in
+// the rock, Deepglass gated on the pick), the Stepstone and Pick recipes, the glints and landmarks,
+// and the always-visible build goal and forge counts.
 //
 // usage: node scripts/verify.mjs [url]
 
@@ -92,8 +94,9 @@ function send(method, params = {}) {
 // the shipped rules without needing a keyboard or a mouse.
 const CHECKS = `(() => {
   const { game, world, render } = window.__tideforge;
-  const { CRAGSTONE, LOAM, CLOUDWOOD, SUNSHARD, SUNSTONE, ANCHOR, DROWNED } = {
+  const { CRAGSTONE, LOAM, CLOUDWOOD, SUNSHARD, SUNSTONE, ANCHOR, DROWNED, EMBERSTONE, DEEPGLASS, STEPSTONE } = {
     CRAGSTONE: 3, LOAM: 2, CLOUDWOOD: 5, SUNSHARD: 4, SUNSTONE: 7, ANCHOR: 9, DROWNED: 8,
+    EMBERSTONE: 10, DEEPGLASS: 11, STEPSTONE: 12,
   };
   const results = [];
   const idle = {
@@ -114,6 +117,20 @@ const CHECKS = `(() => {
   game.start();
   check('start enters play', game.run.mode === 'play', game.run.mode);
   check('island holds ten or more Sunshards', world.aliveShards() >= 10, world.aliveShards());
+  check('the island carries both new ore tiers', countType(EMBERSTONE) > 0 && countType(DEEPGLASS) > 0,
+    countType(EMBERSTONE) + ' ember, ' + countType(DEEPGLASS) + ' deepglass');
+  check('the island has hollow caves and named landmarks',
+    world.caves.length > 0 && world.landmarks.length >= 2,
+    world.caves.length + ' caves, ' + world.landmarks.map((entry) => entry.name).join(' / '));
+  check('blocks beside a buried Sunshard carry a glint',
+    world.shardVicinity().length > 0, world.shardVicinity().length + ' glinted faces');
+  check('the build goal and forge are on the HUD from the first frame',
+    /Tower \\d+ m/.test(document.getElementById('build-line').textContent)
+      && /Beacon y=30/.test(document.getElementById('build-line').textContent)
+      && /safe line \\+\\d/.test(document.getElementById('build-line').textContent)
+      && /3 Cragstone \\(\\d+\\)/.test(document.getElementById('forge').textContent)
+      && /Sunstone Pick/.test(document.getElementById('forge').textContent),
+    document.getElementById('build-line').textContent);
 
   // The walker settles onto the island instead of sinking through it.
   const startY = game.player.y;
@@ -181,6 +198,22 @@ const CHECKS = `(() => {
     game.inventory[SUNSTONE] === 2 && game.inventory[CRAGSTONE] === crag - 3 && game.inventory[LOAM] === loam - 1,
     game.inventory[SUNSTONE] + ' sunstone');
 
+  // Stepstone: V turns two Cragstone into six cheap platform blocks.
+  const cragForSteps = game.inventory[CRAGSTONE];
+  const stepsBefore = game.inventory[STEPSTONE];
+  step(1, { craft: 'stepstone' });
+  check('V forges six Stepstone from two Cragstone',
+    game.inventory[STEPSTONE] === stepsBefore + 6 && game.inventory[CRAGSTONE] === cragForSteps - 2,
+    game.inventory[STEPSTONE] + ' stepstone');
+
+  // The pick: C forges it after a Sunstone, and the HUD fills its tool chip.
+  step(1, { craft: 'sunstone' });
+  step(1, { craft: 'pick' });
+  check('C forges the Sunstone Pick and the hotbar shows it',
+    game.hasPick && game.inventory[SUNSTONE] >= 1
+      && !document.querySelector('.slot.tool').classList.contains('empty'),
+    'pick ' + game.hasPick + ', tool chip ' + document.querySelector('.slot.tool .count').textContent);
+
   // The charm: X forges one, T spends it and the whole clock stops.
   const loamTwo = game.inventory[LOAM];
   const wood = game.inventory[CLOUDWOOD];
@@ -192,6 +225,26 @@ const CHECKS = `(() => {
   check('the Tide Charm holds the clock still',
     game.run.charms === 0 && game.tide.state.held > 0 && Math.abs(game.tide.state.elapsed - clockBefore) < 1e-6,
     'held ' + game.tide.state.held.toFixed(1));
+
+  // Deepglass is the pick's gate: the same block refuses a bare hand and yields to the tool.
+  game.start();
+  const deepY = world.topAt(18, 18) + 1;
+  world.set(18, deepY, 18, DEEPGLASS);
+  game.player.x = 18.5;
+  game.player.z = 18.5;
+  game.player.y = deepY + 2;
+  game.player.vy = 0;
+  game.player.yaw = 0;
+  game.player.pitch = -1.5;
+  step(2, { break: true });
+  check('Deepglass refuses a bare hand', world.get(18, deepY, 18) === DEEPGLASS,
+    world.get(18, deepY, 18));
+  step(1, { craft: 'sunstone' });
+  step(1, { craft: 'pick' });
+  step(30);
+  step(1, { break: true });
+  check('Deepglass yields to the Sunstone Pick', world.get(18, deepY, 18) === 0,
+    world.get(18, deepY, 18));
 
   // Build up: F stacks the selected block under the player and lifts them one block.
   game.start();

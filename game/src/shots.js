@@ -3,14 +3,27 @@
 // Beacon genuinely lit) and only then places the camera, so a screenshot is always a frame the game
 // itself could produce.
 //
-//   1-tide   the cover: stage 2's darker sea, five layers drowned, a Sunstone tower standing in it
-//   2-title  the title screen over the untouched island
-//   3-dig    the opening move: a pit with Sunshards in it, the live hint and the first tutorial step
-//   4-win    the Beacon touched, its surge resolved, so the clear card (and a perfect stage) shows
+//   1-tide   the cover: stage 2's darker sea, five layers drowned, a Stepstone-and-Sunstone tower in it
+//   2-title  the title screen over the untouched island, landmarks on its skyline
+//   3-dig    the mining loop: a quarry with Emberstone, Deepglass and glinting Sunshards, pick in hand
+//   4-win    the Beacon touched, its surge resolved, clear card showing shards, tide, tower and score
 //
 // The names here are the query values; shots.json maps them to the four files in screenshots/.
 
-import { ANCHOR, CLOUDWOOD, CRAGSTONE, LEAFPUFF, LOAM, MEADOW, SUNSHARD, SUNSTONE, stagePlan } from './blocks.js';
+import {
+  ANCHOR,
+  CLOUDWOOD,
+  CRAGSTONE,
+  DEEPGLASS,
+  EMBERSTONE,
+  LEAFPUFF,
+  LOAM,
+  MEADOW,
+  STEPSTONE,
+  SUNSHARD,
+  SUNSTONE,
+  stagePlan,
+} from './blocks.js';
 import { MODE_TITLE } from './game.js';
 import { EYE_HEIGHT } from './player.js';
 
@@ -34,6 +47,14 @@ export function aimCamera(camera, player) {
 }
 
 const put = (world, x, y, z, type) => world.set(x, y, z, type);
+
+/** Place a live Sunshard for a still, so the amber glints radiate from it like a real dig. */
+function shotShard(world, x, y, z) {
+  put(world, x, y, z, SUNSHARD);
+  const known = world.shards.find((entry) => entry.x === x && entry.y === y && entry.z === z);
+  if (known) known.alive = true;
+  else world.shards.push({ x, y, z, alive: true });
+}
 
 /** Melt the first `layers` layers for real, then clear the ghost cubes so the still is settled. */
 function meltLayers(game, layers) {
@@ -124,16 +145,27 @@ export function stageShot(name, game) {
     for (let ox = 1; ox <= 3; ox += 1) {
       for (let oz = 1; oz <= 3; oz += 1) put(world, sx + ox, floor + 1, sz + oz, LOAM);
     }
-    put(world, sx - 2, floor, sz - 2, SUNSHARD);
-    put(world, sx, floor, sz - 3, SUNSHARD);
-    put(world, sx - 3, floor + 1, sz + 1, SUNSHARD);
-    put(world, sx + 2, floor, sz - 1, SUNSHARD);
+    // Four live shards, so the amber glints actually radiate from the rock beside them.
+    shotShard(world, sx - 2, floor, sz - 2);
+    shotShard(world, sx, floor, sz - 3);
+    shotShard(world, sx - 3, floor + 1, sz + 1);
+    shotShard(world, sx + 2, floor, sz - 1);
 
-    // The start of the tower the last shard paid for, set well back across the quarry.
-    pillar(world, sx - 6, sz - 6, surface + 1, surface + 5, SUNSTONE);
-    slab(world, sx - 6, sz - 6, surface + 6, 1, MEADOW);
-    put(world, sx - 6, surface + 7, sz - 6, LEAFPUFF);
-    put(world, sx - 7, surface + 7, sz - 6, SUNSTONE);
+    // The ore bands the pick is for: Emberstone in the quarry walls, Deepglass in the deep corner.
+    for (let ox = -3; ox <= 3; ox += 1) {
+      put(world, sx + ox, floor + 1, sz - 4, ox % 2 === 0 ? EMBERSTONE : CRAGSTONE);
+      put(world, sx + ox, floor + 2, sz - 4, ox === 0 ? DEEPGLASS : EMBERSTONE);
+    }
+    put(world, sx - 4, floor, sz + 1, DEEPGLASS);
+    put(world, sx - 4, floor + 1, sz + 1, EMBERSTONE);
+    put(world, sx + 4, floor, sz - 2, DEEPGLASS);
+
+    // The start of the tower the shards paid for: cheap Stepstone first, Sunstone cap above.
+    pillar(world, sx - 6, sz - 6, surface + 1, surface + 5, STEPSTONE);
+    pillar(world, sx - 6, sz - 6, surface + 6, surface + 8, SUNSTONE);
+    slab(world, sx - 6, sz - 6, surface + 9, 1, MEADOW);
+    put(world, sx - 6, surface + 10, sz - 6, LEAFPUFF);
+    put(world, sx - 7, surface + 9, sz - 6, SUNSTONE);
 
     // Torchlight in the pit, so the shards read as treasure underground.
     const glow = new THREE.PointLight(0xffb347, 1.2, 14, 2);
@@ -143,7 +175,8 @@ export function stageShot(name, game) {
     // Stand on the Sunstone the quarry paid for, above every canopy, looking down into the hole.
     const deckX = sx + 5;
     const deckZ = sz + 5;
-    pillar(world, deckX, deckZ, surface + 1, surface + 7, SUNSTONE);
+    pillar(world, deckX, deckZ, surface + 1, surface + 5, STEPSTONE);
+    pillar(world, deckX, deckZ, surface + 6, surface + 7, SUNSTONE);
     const px = deckX + 0.5;
     const pz = deckZ + 0.5;
     player.x = px;
@@ -157,6 +190,12 @@ export function stageShot(name, game) {
     // Seven seconds out: the amber ten-second pulse is lit, the red five-second warning is not.
     game.forceTide(tideHeight, (tideHeight + 1) * plan.interval - 7);
     game.setShards(1);
+    // The pick is forged and visibly in hand, and the inventory carries ore + Stepstone so the forge
+    // panel's "cost (your count)" rows show real numbers rather than zeros.
+    game.setPick(true);
+    game.inventory[EMBERSTONE] = 5;
+    game.inventory[DEEPGLASS] = 2;
+    game.inventory[STEPSTONE] = 14;
     game.hint();
     // The first tutorial prompt, as stage 1 opens it: the still shows what a new player is told.
     game.tutorial();
@@ -197,6 +236,7 @@ export function stageShot(name, game) {
     game.forceTide(5, 5 * firstStage.interval + 6);
     game.setShards(firstStage.shardGoal);
     game.setCharms(1);
+    game.setPick(true);
     // The still is a perfect stage: no shard lost on the way to this Beacon.
     game.run.drowned = 0;
     render.markDirty();
@@ -229,7 +269,13 @@ export function stageShot(name, game) {
   const base = groundAt(world, tx, tz) + 1;
 
   slab(world, tx, tz, base, 1, SUNSTONE);
-  pillar(world, tx, tz, base + 1, base + 6, SUNSTONE);
+  pillar(world, tx, tz, base + 1, base + 3, STEPSTONE);
+  pillar(world, tx, tz, base + 4, base + 6, SUNSTONE);
+  // An exposed ore seam on the drowned rim: the two new tiers read even in the cover still.
+  put(world, tx - 3, base + 1, tz - 1, EMBERSTONE);
+  put(world, tx - 3, base + 2, tz - 1, EMBERSTONE);
+  put(world, tx - 2, base + 1, tz - 1, DEEPGLASS);
+  put(world, tx + 2, base + 4, tz + 2, EMBERSTONE);
   slab(world, tx, tz, base + 7, 1, MEADOW);
   put(world, tx, base + 7, tz, CLOUDWOOD);
   put(world, tx, base + 8, tz, LEAFPUFF);
@@ -261,6 +307,9 @@ export function stageShot(name, game) {
   game.forceTide(5, 5 * secondStage.interval + 31);
   game.setShards(4);
   game.setCharms(1);
+  game.setPick(true);
+  game.inventory[EMBERSTONE] = 3;
+  game.inventory[DEEPGLASS] = 1;
   game.hint();
   render.markDirty();
 

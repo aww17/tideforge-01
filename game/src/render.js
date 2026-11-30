@@ -11,6 +11,11 @@
 // The round's juice lives here too: the sea surface rolls with a second, faster chop, a pickup or a
 // rise gives the camera a short shake, a floating "+N" sprite carries the score up from the shard,
 // and a Beacon surge raises a cone of light under the crystal so the climax has a silhouette.
+//
+// The mining round adds four visible marks: amber glint points on every block that touches a buried
+// Sunshard, a crack outline that grows while a block is being broken (red when it needs the pick), a
+// Sunstone Pick viewmodel in the player's hand, and a hardening flash when a placed block snaps into
+// Sunstone. The sky also warms toward dusk as the sea climbs, so the tide reads on the horizon too.
 
 import { AIR, BLOCK_TYPES, LEAFPUFF, SUNSHARD, SUNSTONE } from './blocks.js';
 import { MAX_Y, SEA_LEVEL, SIZE } from './world.js';
@@ -51,6 +56,16 @@ export function createRender(canvas, world) {
 
   // --- Sky --------------------------------------------------------------------------------------
   // A back-facing sphere whose fragment shader blends the warm horizon into the deep-blue zenith.
+  const skyTopBase = new THREE.Color(SKY_TOP);
+  const skyHorizonBase = new THREE.Color(SKY_HORIZON);
+  const duskTop = new THREE.Color(0x1b2a4a);
+  const duskHorizon = new THREE.Color(0xff9a5e);
+  const duskFog = new THREE.Color(0xffa072);
+  const fogBase = new THREE.Color(FOG_COLOR);
+  const fogColor = new THREE.Color(FOG_COLOR);
+  const sunBase = new THREE.Color(0xffe6bb);
+  const sunDusk = new THREE.Color(0xffb070);
+
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(500, 32, 20),
     new THREE.ShaderMaterial({
@@ -86,6 +101,8 @@ export function createRender(canvas, world) {
   const sun = new THREE.DirectionalLight(0xffe6bb, 0.55);
   sun.position.set(-20, 42, 28);
   scene.add(sun);
+  // The camera carries the pick viewmodel, so it has to be part of the scene graph.
+  scene.add(camera);
   const rimLight = new THREE.DirectionalLight(0x8fe6ff, 0.16);
   rimLight.position.set(34, 12, -26);
   scene.add(rimLight);
@@ -232,6 +249,49 @@ export function createRender(canvas, world) {
     scene.add(mesh);
   }
 
+  // --- Shard glints -----------------------------------------------------------------------------
+  // A warm point on every solid face that touches a living Sunshard: the dig's visible trail. The
+  // positions are rebuilt from the world whenever the island changes, so a dug shard takes its own
+  // glint away with it.
+  const glintGeometry = new THREE.BufferGeometry();
+  const glintMaterial = new THREE.PointsMaterial({
+    color: 0xffcb63,
+    size: 0.32,
+    transparent: true,
+    opacity: 0.55,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const glints = new THREE.Points(glintGeometry, glintMaterial);
+  glints.frustumCulled = false;
+  scene.add(glints);
+
+  // --- The pick in hand -------------------------------------------------------------------------
+  // Three boxes and no image: a Cloudwood haft and a Sunstone head, held low-right. It reads as a
+  // tool in a still, and its presence is the proof the pick was forged.
+  const tool = new THREE.Group();
+  const haft = new THREE.Mesh(
+    new THREE.BoxGeometry(0.07, 0.78, 0.07),
+    new THREE.MeshLambertMaterial({ color: 0xd8c7a2, emissive: 0x4a3a1c, emissiveIntensity: 0.1 }),
+  );
+  const pickHead = new THREE.Mesh(
+    new THREE.BoxGeometry(0.56, 0.11, 0.11),
+    new THREE.MeshLambertMaterial({ color: 0xf7d070, emissive: 0xffab24, emissiveIntensity: 0.5 }),
+  );
+  pickHead.position.y = 0.36;
+  const pickTip = new THREE.Mesh(
+    new THREE.BoxGeometry(0.13, 0.2, 0.13),
+    new THREE.MeshLambertMaterial({ color: 0xeab13d, emissive: 0xffab24, emissiveIntensity: 0.35 }),
+  );
+  pickTip.position.set(0.24, 0.32, 0);
+  tool.add(haft, pickHead, pickTip);
+  // Held low and close to the corner: a tool in the frame, not a screen-filling prop.
+  tool.scale.setScalar(0.34);
+  tool.position.set(0.78, -0.74, -1.06);
+  tool.rotation.set(-0.12, -0.42, 0.62);
+  tool.visible = false;
+  camera.add(tool);
+
   let dirty = true;
   let waterLevel = 0;
   const scratch = new THREE.Color();
@@ -282,6 +342,14 @@ export function createRender(canvas, world) {
       mesh.geometry.dispose();
       mesh.geometry = geometry;
     }
+
+    // The glints: one point just above each block face next to a living Sunshard.
+    const glintPositions = [];
+    for (const [x, y, z] of world.shardVicinity()) {
+      glintPositions.push(x + 0.5, y + 0.78, z + 0.5);
+    }
+    glintGeometry.setAttribute('position', new THREE.Float32BufferAttribute(glintPositions, 3));
+    glintGeometry.computeBoundingSphere();
     dirty = false;
   }
 
@@ -293,11 +361,22 @@ export function createRender(canvas, world) {
   highlight.visible = false;
   scene.add(highlight);
 
+  // The crack outline: three nested edges that tighten onto the block being broken. It is shown
+  // whenever the break button is held, gold for rock and red for Deepglass without the pick.
+  const crack = new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.BoxGeometry(1.05, 1.05, 1.05)),
+    new THREE.LineBasicMaterial({ color: 0xffe0a0, transparent: true, opacity: 0 }),
+  );
+  crack.visible = false;
+  scene.add(crack);
+  let crackAmount = 0;
+
   const cubeGeometry = new THREE.BoxGeometry(1, 1, 1);
   const effects = [];
   const melts = [];
   const splashes = [];
   const pops = [];
+  const flashes = [];
 
   /**
    * A floating "+N" at the point it was earned: a canvas sprite that rises and fades. It is drawn
@@ -453,10 +532,45 @@ export function createRender(canvas, world) {
     }
   }
 
+  /** The snap a placed block makes as it hardens into Sunstone: a quick amber shell, then gone. */
+  function spawnHardenFlash(x, y, z) {
+    const mesh = new THREE.Mesh(
+      cubeGeometry,
+      new THREE.MeshBasicMaterial({
+        color: 0xffe1a0,
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    mesh.position.set(x + 0.5, y + 0.5, z + 0.5);
+    mesh.scale.setScalar(1.02);
+    scene.add(mesh);
+    flashes.push({ mesh, age: 0, life: 0.55 });
+  }
+
+  function updateFlashes(dt) {
+    for (let i = flashes.length - 1; i >= 0; i -= 1) {
+      const flash = flashes[i];
+      flash.age += dt;
+      const t = flash.age / flash.life;
+      if (t >= 1) {
+        scene.remove(flash.mesh);
+        flash.mesh.material.dispose();
+        flashes.splice(i, 1);
+        continue;
+      }
+      flash.mesh.scale.setScalar(1.02 + t * 0.95);
+      flash.mesh.material.opacity = 0.72 * (1 - t) * (1 - t);
+    }
+  }
+
   function updateEffects(dt) {
     updateMelts(dt);
     updateSplashes(dt);
     updatePops(dt);
+    updateFlashes(dt);
     for (let i = effects.length - 1; i >= 0; i -= 1) {
       const fx = effects[i];
       fx.age += dt;
@@ -499,6 +613,12 @@ export function createRender(canvas, world) {
       pop.sprite.material.dispose();
     }
     pops.length = 0;
+    for (const flash of flashes) {
+      scene.remove(flash.mesh);
+      flash.mesh.material.dispose();
+    }
+    flashes.length = 0;
+    crack.visible = false;
   }
 
   /** A short camera shake: a pickup, a rise, a spent anchor. Capped so it never stops being juice. */
@@ -567,6 +687,15 @@ export function createRender(canvas, world) {
     seaMaterial.color.copy(mixColor);
     glowMaterial.opacity = 0.14 + climb * 0.12 + (tideHeld ? 0.1 : 0);
 
+    // The whole sky warms as the sea climbs: a dusk tint that makes a late-run still read as late,
+    // without touching a single block colour.
+    const dusk = Math.min(1, Math.max(0, seaY) / 16);
+    sky.material.uniforms.zenith.value.copy(skyTopBase).lerp(duskTop, dusk * 0.55);
+    sky.material.uniforms.horizon.value.copy(skyHorizonBase).lerp(duskHorizon, dusk * 0.8);
+    fogColor.copy(fogBase).lerp(duskFog, dusk * 0.7);
+    sun.color.copy(sunBase).lerp(sunDusk, dusk);
+    sun.intensity = 0.55 + dusk * 0.2;
+
     waterline.position.y = seaY + 0.06;
     sheetMaterial.opacity = 0.05 + (tideWarning ? 0.09 : 0.03)
       + (tideHeld ? 0.12 : 0)
@@ -584,8 +713,8 @@ export function createRender(canvas, world) {
    */
   function setStage(stage) {
     const depth = Math.min(1, Math.max(0, (stage || 1) - 1) / 7);
-    seaLow.copy(baseSeaLow).lerp(stageSea, depth * 0.55);
-    seaHigh.copy(baseSeaHigh).lerp(stageSea, depth * 0.45);
+    seaLow.copy(baseSeaLow).lerp(stageSea, depth * 0.8);
+    seaHigh.copy(baseSeaHigh).lerp(stageSea, depth * 0.7);
     // The island's mesh is tinted from the waterline, so a stage change wants a rebuild.
     dirty = true;
   }
@@ -670,10 +799,10 @@ export function createRender(canvas, world) {
       renderer.setClearColor(DEEP_COLOR);
       sky.visible = false;
     } else {
-      scene.fog.color.setHex(FOG_COLOR);
+      scene.fog.color.copy(fogColor);
       scene.fog.near = FOG_NEAR;
       scene.fog.far = FOG_FAR;
-      renderer.setClearColor(FOG_COLOR);
+      renderer.setClearColor(fogColor);
       sky.visible = true;
     }
 
@@ -685,6 +814,11 @@ export function createRender(canvas, world) {
     const haloPulse = Math.sin(elapsed * 1.7);
     halo.scale.setScalar(1 + haloPulse * 0.05);
     haloMaterial.opacity = (powered ? 0.14 : 0.05) + haloPulse * 0.025;
+
+    // The glints breathe so they read as a sparkle rather than as a painted dot.
+    glintMaterial.opacity = 0.34 + (Math.sin(elapsed * 3.1) + 1) * 0.16;
+    // The pick rests in the hand with a small idle bob.
+    if (tool.visible) tool.position.y = -0.74 + Math.sin(elapsed * 2.2) * 0.008;
 
     renderer.render(scene, camera);
   }
@@ -716,6 +850,29 @@ export function createRender(canvas, world) {
     setSurge,
     riseSplash,
     setBeaconPowered,
+    spawnHardenFlash,
+    setTool(visible) {
+      tool.visible = !!visible;
+    },
+    /**
+     * Show the crack stages on the block under the crosshair. `amount` is 0..1 within the current
+     * break; `locked` paints it red because the block needs the Sunstone Pick.
+     */
+    setCrack(target, amount, locked = false) {
+      crackAmount = Math.max(0, Math.min(1, amount || 0));
+      if (!target || crackAmount <= 0.02) {
+        crack.visible = false;
+        return;
+      }
+      crack.visible = true;
+      crack.position.set(target.x + 0.5, target.y + 0.5, target.z + 0.5);
+      crack.scale.setScalar(0.86 + crackAmount * 0.2);
+      crack.material.opacity = 0.22 + crackAmount * 0.68;
+      crack.material.color.setHex(locked ? 0xff6a3c : 0xffe0a0);
+    },
+    get crackAmount() {
+      return crackAmount;
+    },
     underwater,
     get seaLevel() {
       return seaY;

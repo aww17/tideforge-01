@@ -23,9 +23,9 @@ Built with Freebuff for make.fun's *Make Minecraft (with a twist!)* bounty.
 
 | Step | What you do | What the tide does about it |
 | --- | --- | --- |
-| **mine** | break Meadow, Loam, Cragstone, Cloudwood, Leafpuff; `F` stacks one under your feet | the layer it reaches turns to Drowned Rock |
+| **mine** | break Meadow, Loam, Cragstone, Cloudwood, Leafpuff; dig the warm **Emberstone** band and the rare **Deepglass**; `F` stacks one under your feet | the layer it reaches turns to Drowned Rock |
 | **dig** | break down into the low rock for Sunshards (stage 1 buries ten, wants six) | a shard still buried when its layer drowns is lost for good |
-| **craft** | `Z` forges **Sunstone ×2** from 3 Cragstone + 1 Loam; `X` forges a **Tide Charm** from 4 Loam + 2 Cloudwood | a charm (`T`) holds the clock still for the stage's charm time |
+| **craft** | `Z` forges **Sunstone ×2**; `X` a **Tide Charm**; `C` the **Sunstone Pick** (faster mining, longer reach, the only way through Deepglass); `V` **Stepstone ×6**; `A` an Anchor | a charm (`T`) holds the clock still for the stage's charm time |
 | **build** | anything placed above the waterline hardens into Sunstone, which the sea cannot take | the higher your platform, the longer it stands |
 | **survive** | stay above the waterline: the sea ends a run that goes under | the last five seconds of each rise turn the screen red |
 | **clear** | carry the stage's full set to the Beacon; it answers only to a complete set | the next stage starts on a new island |
@@ -98,9 +98,11 @@ requested over the network at runtime. It plays offline in desktop Chrome.
 | left click (hold) | break a block |
 | right click (hold) | place the selected block |
 | `F` (hold) | build up: stack the selected block under your feet and stand on it |
-| `1`-`6` / numpad / wheel | Meadow, Loam, Cragstone, Cloudwood, Leafpuff, Sunstone |
+| `1`-`0` / numpad / wheel | ten slots: Meadow, Loam, Cragstone, Cloudwood, Leafpuff, Stepstone, Emberstone, Deepglass, Sunstone, Anchor |
 | `Z` | forge Sunstone ×2 (3 Cragstone + 1 Loam) |
 | `X` | forge a Tide Charm (4 Loam + 2 Cloudwood) |
+| `C` | forge the Sunstone Pick (1 Sunstone + 2 Cloudwood) |
+| `V` | forge Stepstone ×6 (2 Cragstone) |
 | `T` | spend a Tide Charm: hold the tide for the stage's charm time |
 | `Enter` | skip a stage-clear card and start the next stage |
 | `R` | restart after a loss (fresh stage 1) |
@@ -115,7 +117,18 @@ requested over the network at runtime. It plays offline in desktop Chrome.
   the first thing a new run teaches you is that shards are underground and the tide is coming.
 - **Sunshard** — ten buried in the lowest three layers on stage 1 (more every stage); the stage's set
   lights the Beacon, so losing a few hurts but does not end the run on its own.
-- **Sunstone** — hardened, tide-proof and forgeable; the only thing still standing at +8.
+- **Emberstone / Deepglass** — the two mining tiers: a warm mid-layer ore and a cold, rare low-layer
+  glass that a bare hand cannot break. Both are placeable, and the Sunstone Pick is what makes the
+  deep tier yield.
+- **Hollow caves and landmarks** — cave pockets with ore crusts riddle the rock, and two named places
+  break the skyline: a **Cragstone Arch** and a **Cloudwood Grove** with two Sunshards buried under it
+  (the deepest cave is the **Deepglass Hollow**). The HUD counts the landmarks as they are found.
+- **Amber glints** — every block face touching a buried Sunshard carries a faint amber sparkle, so a
+  dig has a visible trail without ever giving a bearing.
+- **Stepstone** — the cheap platform block, twenty to start and six per two Cragstone: a tower goes
+  up fast without spending the Sunstone the Beacon needs.
+- **Sunstone** — hardened, tide-proof and forgeable; the only thing still standing at +8. A block
+  placed above the waterline flashes amber as it snaps into Sunstone.
 - **the next layer** — marked with a faint amber sheet one layer above the sea, and named on the HUD.
 - **Drowned Rock** — what natural rock becomes once the sea has reached it. The dark band on the
   island's flank *is* the waterline, and it climbs.

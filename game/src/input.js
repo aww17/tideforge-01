@@ -8,7 +8,8 @@
 //
 // A is both strafe-left and the Anchor's forge key, so the two are told apart by length: holding A
 // strafes, and a quick tap forges an Anchor (the recipe still has to be affordable, which the game
-// checks). WASD walking is unchanged.
+// checks). WASD walking is unchanged. C forges the Sunstone Pick and V forges Stepstone, the two new
+// crafts this round adds; both are one-shot keys like Z and X.
 
 const MOVE_KEYS = {
   forward: ['KeyW', 'ArrowUp'],
@@ -20,7 +21,9 @@ const MOVE_KEYS = {
   sprint: ['ShiftLeft', 'ShiftRight'],
 };
 
-const SLOT_COUNT = 7;
+// Ten block slots now (the three new ores and Stepstone joined the hotbar). Keys 1-9 pick the first
+// nine; 0 picks the Anchor in the tenth.
+const SLOT_COUNT = 10;
 /** A tap shorter than this forges an Anchor; a longer hold is a strafe. */
 const ANCHOR_TAP_MS = 200;
 
@@ -63,12 +66,15 @@ export function createInput(canvas) {
     if (event.code === 'Enter' || event.code === 'NumpadEnter') advanceQueued = true;
     if (event.code === 'KeyZ') craftQueued = 'sunstone';
     if (event.code === 'KeyX') craftQueued = 'charm';
+    if (event.code === 'KeyC') craftQueued = 'pick';
+    if (event.code === 'KeyV') craftQueued = 'stepstone';
     if (event.code === 'KeyA') aDownAt = performance.now();
     if (event.code === 'KeyT') charmQueued = true;
     // Both rows of digits select a hotbar slot: a laptop's number row and a desk keyboard's pad.
-    const digit = /^(?:Digit|Numpad)([1-7])$/.exec(event.code);
+    // 0 is the tenth slot (the Anchor), so a full hotbar never needs the wheel.
+    const digit = /^(?:Digit|Numpad)([1-9]|0)$/.exec(event.code);
     if (digit) {
-      currentSlot = Number(digit[1]) - 1;
+      currentSlot = digit[1] === '0' ? SLOT_COUNT - 1 : Number(digit[1]) - 1;
       slotQueued = currentSlot;
     }
   });

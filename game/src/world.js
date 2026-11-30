@@ -8,8 +8,24 @@
 //
 // Every stage rebuilds the island from a different seed derived from the run's base seed, so stage 2
 // is a new place rather than last stage's crater. A restart still returns to stage 1's island.
+//
+// Under the meadow the island is no longer solid: hollow cave pockets carry Emberstone and Deepglass
+// veins, two named landmarks (a Cragstone arch and a Cloudwood grove with a buried shard cache) break
+// up the skyline, and a Sunshard glints on the faces of the blocks that touch it.
 
-import { AIR, CRAGSTONE, CLOUDWOOD, LEAFPUFF, LOAM, MEADOW, SHARD_COUNT, SUNSHARD } from './blocks.js';
+import {
+  AIR,
+  CRAGSTONE,
+  CLOUDWOOD,
+  DEEPGLASS,
+  EMBERSTONE,
+  LEAFPUFF,
+  LOAM,
+  MEADOW,
+  SHARD_COUNT,
+  STEPSTONE,
+  SUNSHARD,
+} from './blocks.js';
 
 export const SIZE = 36;
 export const MAX_Y = 48;
@@ -58,6 +74,9 @@ export function createWorld(seed) {
   const heights = new Int16Array(SIZE * SIZE);
   const bases = new Int16Array(SIZE * SIZE);
   const shards = [];
+  // Named places this stage's island grew: the HUD lists them and the shots look for them.
+  const landmarks = [];
+  const caves = [];
   const spawn = { x: centre + 0.5, y: 10, z: centre + 0.5, yaw: Math.PI * 0.15 };
   let peak = 0;
   let pit = { x: Math.floor(centre), z: Math.floor(centre), top: 0, depth: 0 };
@@ -95,6 +114,17 @@ export function createWorld(seed) {
     }
   }
 
+  /** Put a Sunshard in the rock and remember it, never double-counting the same cell. */
+  function placeShard(x, y, z) {
+    if (get(x, y, z) === SUNSHARD) {
+      const known = shards.find((entry) => entry.x === x && entry.y === y && entry.z === z);
+      if (known) known.alive = true;
+      return;
+    }
+    set(x, y, z, SUNSHARD);
+    shards.push({ x, y, z, alive: true });
+  }
+
   /** Scatter Sunshards through the lowest three layers of the rock, away from the rim. */
   function seedShards(random, shardCount = SHARD_COUNT) {
     const candidates = [];
@@ -105,8 +135,10 @@ export function createWorld(seed) {
         if (base < 0) continue;
         const last = Math.min(base + 2, top - 1);
         for (let y = base; y <= last; y += 1) {
-          // Keep the spawn column clear so the first second of a run is never a wall of amber.
+          // Keep the spawn column clear so the first second of a run is never a wall of amber, and
+          // never bury a shard in a cave the carving left behind.
           if (Math.abs(x - centre) < 3 && Math.abs(z - centre) < 3) continue;
+          if (get(x, y, z) === AIR) continue;
           candidates.push([x, y, z]);
         }
       }
@@ -114,9 +146,216 @@ export function createWorld(seed) {
     for (let placed = 0; placed < shardCount && candidates.length > 0; placed += 1) {
       const pick = Math.floor(random() * candidates.length);
       const [x, y, z] = candidates.splice(pick, 1)[0];
-      set(x, y, z, SUNSHARD);
-      shards.push({ x, y, z, alive: true });
+      placeShard(x, y, z);
     }
+  }
+
+  /**
+   * Hollow pockets inside the island, with an ore crust around each one. The sea melts the drowned
+   * skin of the island first, so these are the places a player digs into: the warm Emberstone band
+   * sits in the middle rock, and the rare Deepglass lines the deepest floors.
+   */
+  function carveCaves(random) {
+    const attempts = 14 + Math.floor(random() * 7);
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      const x = 4 + Math.floor(random() * (SIZE - 8));
+      const z = 4 + Math.floor(random() * (SIZE - 8));
+      const top = heights[z * SIZE + x];
+      const base = bases[z * SIZE + x];
+      if (base < 2 || top < 8) continue;
+      if (Math.abs(x - centre) < 4 && Math.abs(z - centre) < 4) continue;
+      const midY = base + Math.max(1, Math.floor((top - base) * 0.45));
+      const radius = 1.7 + random() * 1.3;
+      let carved = 0;
+      for (let ox = -3; ox <= 3; ox += 1) {
+        for (let oz = -3; oz <= 3; oz += 1) {
+          for (let oy = -2; oy <= 2; oy += 1) {
+            if (Math.hypot(ox, oy * 1.15, oz) > radius) continue;
+            const cx = x + ox;
+            const cy = midY + oy;
+            const cz = z + oz;
+            if (cy <= base + 1 || cy >= top - 1) continue;
+            if (get(cx, cy, cz) === AIR) continue;
+            set(cx, cy, cz, AIR);
+            carved += 1;
+          }
+        }
+      }
+      if (carved < 6) continue;
+      // The crust: Emberstone on the walls and roof, Deepglass only on the deepest floors.
+      for (let ox = -4; ox <= 4; ox += 1) {
+        for (let oz = -4; oz <= 4; oz += 1) {
+          for (let oy = -3; oy <= 3; oy += 1) {
+            const cx = x + ox;
+            const cy = midY + oy;
+            const cz = z + oz;
+            const type = get(cx, cy, cz);
+            if (type !== CRAGSTONE) continue;
+            if (random() > 0.42) continue;
+            const deep = cy <= base + 1 && random() < 0.5;
+            set(cx, cy, cz, deep ? DEEPGLASS : EMBERSTONE);
+          }
+        }
+      }
+      caves.push({ x, y: midY, z, radius });
+    }
+
+    // A thin island refuses most random hollows, so three are cut deliberately in thicker columns:
+    // every island must have somewhere underground to explore.
+    let forced = 0;
+    for (let x = 5; x < SIZE - 5 && forced < 3; x += 3) {
+      for (let z = 5; z < SIZE - 5 && forced < 3; z += 3) {
+        if (Math.abs(x - centre) < 5 && Math.abs(z - centre) < 5) continue;
+        const top = heights[z * SIZE + x];
+        const base = bases[z * SIZE + x];
+        if (base < 1 || top < 7 || top - base < 5) continue;
+        const cy = base + 2 + Math.floor((top - base - 3) / 2);
+        for (let ox = -1; ox <= 1; ox += 1) {
+          for (let oz = -1; oz <= 1; oz += 1) {
+            for (let oy = 0; oy <= 1; oy += 1) {
+              const yy = cy + oy;
+              if (yy <= base + 1 || yy >= top - 1) continue;
+              if (get(x + ox, yy, z + oz) !== AIR) set(x + ox, yy, z + oz, AIR);
+            }
+          }
+        }
+        for (let ox = -2; ox <= 2; ox += 1) {
+          for (let oz = -2; oz <= 2; oz += 1) {
+            for (let oy = -1; oy <= 2; oy += 1) {
+              if (get(x + ox, cy + oy, z + oz) !== CRAGSTONE) continue;
+              set(x + ox, cy + oy, z + oz, oy < 0 ? DEEPGLASS : EMBERSTONE);
+            }
+          }
+        }
+        caves.push({ x, y: cy, z, radius: 2 });
+        forced += 1;
+      }
+    }
+  }
+
+  /** Ore pockets outside the caves too, so a vein can be found by its own colour in a wall. */
+  function seedOres(random) {
+    // Two deliberate bands: the warm tier in the middle rock where it is seen first, the deep tier in
+    // the bottom layers where the pick is needed. Neither is a rare accident.
+    for (let i = 0; i < 26; i += 1) {
+      const x = 4 + Math.floor(random() * (SIZE - 8));
+      const z = 4 + Math.floor(random() * (SIZE - 8));
+      const top = heights[z * SIZE + x];
+      const base = bases[z * SIZE + x];
+      if (base < 1 || top < 6) continue;
+      const warm = i < 17;
+      const span = Math.max(1, Math.min(3, top - base - 1));
+      const y = warm
+        ? base + Math.floor((top - base) * 0.55) + Math.floor(random() * 2)
+        : base + Math.floor(random() * Math.min(2, span));
+      if (get(x, y, z) !== CRAGSTONE) continue;
+      set(x, y, z, warm ? EMBERSTONE : DEEPGLASS);
+    }
+  }
+
+  /** One Cloudwood tree, shared by the groves and the landmark grove. */
+  function plantTree(x, z, random) {
+    const ground = topAt(x, z);
+    if (ground < 3 || get(x, ground, z) !== MEADOW) return false;
+    if (Math.abs(x - centre) < 3 && Math.abs(z - centre) < 3) return false;
+    const trunk = 3 + Math.floor(random() * 2);
+    for (let step = 1; step <= trunk; step += 1) {
+      if (get(x, ground + step, z) !== AIR) return false;
+      set(x, ground + step, z, CLOUDWOOD);
+    }
+    const crown = ground + trunk;
+    for (let ox = -1; ox <= 1; ox += 1) {
+      for (let oz = -1; oz <= 1; oz += 1) {
+        if (ox !== 0 && oz !== 0) continue;
+        if (get(x + ox, crown, z + oz) === AIR) set(x + ox, crown, z + oz, LEAFPUFF);
+      }
+    }
+    if (get(x, crown + 1, z) === AIR) set(x, crown + 1, z, LEAFPUFF);
+    return true;
+  }
+
+  /**
+   * Two named structures that make the island read as a place rather than a disc: a Cragstone arch
+   * out on the rock, and a Cloudwood grove with a buried cache of two Sunshards under it. The deepest
+   * cave is named too. A player who learns the names learns where to dig.
+   */
+  function buildLandmarks(random) {
+    // The arch: two Cragstone legs and a lintel, on a solid enough column.
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      const x = 5 + Math.floor(random() * (SIZE - 12));
+      const z = 5 + Math.floor(random() * (SIZE - 12));
+      if (Math.abs(x - centre) < 5 && Math.abs(z - centre) < 5) continue;
+      if (x + 4 >= SIZE - 2 || z + 1 >= SIZE - 2) continue;
+      const top = topAt(x, z);
+      if (top < 7 || get(x, top, z) !== MEADOW) continue;
+      if (topAt(x + 4, z) < 5) continue;
+      for (let ox = 0; ox <= 4; ox += 1) {
+        const ground = topAt(x + ox, z);
+        if (ground < 4) break;
+        for (let y = ground + 1; y <= ground + 3; y += 1) set(x + ox, y, z, ox === 0 || ox === 4 ? CRAGSTONE : AIR);
+      }
+      for (let ox = 0; ox <= 4; ox += 1) set(x + ox, top + 3, z, ox === 2 ? STEPSTONE : CRAGSTONE);
+      landmarks.push({ name: 'Cragstone Arch', x: x + 2, y: top + 3, z });
+      break;
+    }
+
+    // The grove: a cluster of Cloudwood with two shards buried under its floor.
+    for (let attempt = 0; attempt < 80; attempt += 1) {
+      const x = 6 + Math.floor(random() * (SIZE - 14));
+      const z = 6 + Math.floor(random() * (SIZE - 14));
+      if (Math.abs(x - centre) < 6 || Math.abs(z - centre) < 6) continue;
+      if (topAt(x, z) < 8 || get(x, topAt(x, z), z) !== MEADOW) continue;
+      let trees = 0;
+      for (const [ox, oz] of [[0, 0], [2, 1], [1, 3], [-2, 2]]) {
+        if (plantTree(x + ox, z + oz, random)) trees += 1;
+      }
+      if (trees < 1) continue;
+      const floor = topAt(x, z) - 2;
+      placeShard(x, floor, z);
+      placeShard(x + 1, floor, z + 1);
+      landmarks.push({ name: 'Cloudwood Grove', x, y: topAt(x, z), z });
+      break;
+    }
+
+    // Guaranteed grove: if the random sites were all taken by the ordinary groves, clear one pad and
+    // plant the landmark by hand. Every island should have the cache to find.
+    if (!landmarks.some((entry) => entry.name === 'Cloudwood Grove')) {
+      for (let x = 5; x < SIZE - 5; x += 1) {
+        for (let z = 5; z < SIZE - 5; z += 1) {
+          const top = topAt(x, z);
+          if (top < 7 || get(x, top, z) !== MEADOW) continue;
+          if (Math.abs(x - centre) < 5 && Math.abs(z - centre) < 5) continue;
+          for (let ox = -1; ox <= 1; ox += 1) {
+            for (let oz = -1; oz <= 1; oz += 1) {
+              for (let y = top + 1; y <= top + 9; y += 1) {
+                const type = get(x + ox, y, z + oz);
+                if (type === CLOUDWOOD || type === LEAFPUFF) set(x + ox, y, z + oz, AIR);
+              }
+            }
+          }
+          for (let step = 1; step <= 4; step += 1) set(x, top + step, z, CLOUDWOOD);
+          for (let ox = -1; ox <= 1; ox += 1) {
+            for (let oz = -1; oz <= 1; oz += 1) {
+              if (ox !== 0 && oz !== 0) continue;
+              set(x + ox, top + 4, z + oz, LEAFPUFF);
+            }
+          }
+          set(x, top + 5, z, LEAFPUFF);
+          placeShard(x, top - 2, z);
+          placeShard(x + 1, top - 2, z + 1);
+          landmarks.push({ name: 'Cloudwood Grove', x, y: top, z });
+          x = SIZE;
+          break;
+        }
+      }
+    }
+
+    // The deepest hollow gets its name from what lines it.
+    let deepest = null;
+    for (const cave of caves) {
+      if (!deepest || cave.y < deepest.y) deepest = cave;
+    }
+    if (deepest) landmarks.push({ name: 'Deepglass Hollow', x: deepest.x, y: deepest.y, z: deepest.z });
   }
 
   /** A handful of Cloudwood groves with teal Leafpuff canopies. */
@@ -214,6 +453,8 @@ export function createWorld(seed) {
     const random = mulberry32(worldSeed ^ 0x9e3779b9);
     cells.fill(AIR);
     shards.length = 0;
+    landmarks.length = 0;
+    caves.length = 0;
     peak = 0;
 
     for (let x = 0; x < SIZE; x += 1) {
@@ -246,8 +487,13 @@ export function createWorld(seed) {
       }
     }
 
+    // Caves before shards (never bury one in an already-hollow pocket), then the shallow groves,
+    // then the two named landmarks, then the opening pit so the tutorial still wins the first view.
+    carveCaves(random);
+    seedOres(random);
     seedShards(random, shardCount);
     plantGroves(random);
+    buildLandmarks(random);
     carveStartPit();
 
     spawn.x = centre + 0.5;
@@ -269,6 +515,8 @@ export function createWorld(seed) {
     spawn,
     // The live list: reset() refills this same array, so a shard marked drowned stays drowned.
     shards,
+    landmarks,
+    caves,
     peak,
     get,
     set,
@@ -286,6 +534,29 @@ export function createWorld(seed) {
     /** Living Sunshards sitting in one horizontal layer: the next-layer preview reads this. */
     shardsInLayer(y) {
       return shards.filter((shard) => shard.alive && shard.y === y).length;
+    },
+    /**
+     * Solid blocks that touch a living Sunshard face-to-face: the amber glint the renderer pulses.
+     * This is the visible trail that leads a dig in without ever revealing a bearing.
+     */
+    shardVicinity() {
+      const seen = new Set();
+      const out = [];
+      const dirs = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+      for (const shard of shards) {
+        if (!shard.alive) continue;
+        for (const [dx, dy, dz] of dirs) {
+          const x = shard.x + dx;
+          const y = shard.y + dy;
+          const z = shard.z + dz;
+          if (get(x, y, z) === AIR) continue;
+          const key = offset(x, y, z);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          out.push([x, y, z]);
+        }
+      }
+      return out;
     },
     stageSeed,
     /**
