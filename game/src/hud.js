@@ -1,11 +1,16 @@
 // The heads-up display. It is plain DOM layered over the canvas, so text stays sharp at any window
 // size: the stage line, the Sunshard objective with the shards that are about to drown, the big tide
 // clock, the next-layer preview, the live distance-only shard hint, the anchor rack, the building
-// goal (tower height against the Beacon at y=30 and the safe line the sea is at right now), the
-// hotbar with the forged Tide Charm and Sunstone Pick beside it, the forge panel (always open, with
-// every recipe's cost AND your current count), stage 1's tutorial prompts, the surge watch, banners,
-// toasts, and the title, stage-clear and end screens. Nothing here decides a rule; it only paints
-// what the game reports.
+// goal (tower height, structures built, the Beacon at y=30 and the safe line), the hotbar with the
+// forged Tide Charm and both picks beside it, the forge panel (always open, with every recipe's cost
+// AND your current count), stage 1's tutorial prompts, the surge watch, banners, toasts, and the
+// title, stage-clear and end screens. Nothing here decides a rule; it only paints what the game
+// reports.
+//
+// The building round adds two panels that answer different questions. The objective tracker says
+// what to do next in three short lines, and the minimap says where the dry land is: the island's
+// shape, the drowned rock, the waterline and the player, painted from the world itself. The minimap
+// deliberately shows no Sunshard position: the search stays a search.
 //
 // The shard hint is never hidden while a run is live: it is the number the player watches fall as
 // they close in, not a pulse that appears every ten seconds.
@@ -14,12 +19,10 @@ import {
   BLOCK_TYPES,
   CHARM_SECONDS,
   PLACEABLE,
-  RECIPES,
   SHARD_GOAL,
-  canAfford,
-  costLabel,
   stageRules,
 } from './blocks.js';
+import { RECIPES, blurbFor, canAfford, costLabel, costWithCounts } from './crafting.js';
 
 const hex = (value) => `#${value.toString(16).padStart(6, '0')}`;
 
@@ -34,6 +37,11 @@ export function createHud() {
     anchorLine: document.getElementById('anchor-line'),
     buildLine: document.getElementById('build-line'),
     landmarkLine: document.getElementById('landmark-line'),
+    tracker: document.getElementById('tracker'),
+    trackerGoal: document.getElementById('tracker-goal'),
+    trackerStep: document.getElementById('tracker-step'),
+    trackerLeft: document.getElementById('tracker-left'),
+    minimap: document.getElementById('minimap-canvas'),
     tutorial: document.getElementById('tutorial'),
     tutorialStep: document.getElementById('tutorial-step'),
     banner: document.getElementById('banner'),
@@ -61,6 +69,8 @@ export function createHud() {
     clearScore: document.getElementById('clear-score'),
     clearPerfect: document.getElementById('clear-perfect'),
     clearTower: document.getElementById('clear-tower'),
+    clearStructures: document.getElementById('clear-structures'),
+    clearTool: document.getElementById('clear-tool'),
     next: document.getElementById('next'),
     end: document.getElementById('end'),
     endTitle: document.getElementById('end-title'),
@@ -100,7 +110,7 @@ export function createHud() {
     const key = index === 9 ? '0' : String(index + 1);
     node.innerHTML = '<span class="key">' + key + '</span>'
       + '<span class="swatch" style="--swatch:' + hex(def.side) + '"></span>'
-      + '<span class="name">' + def.name + '</span>'
+      + '<span class="name">' + (def.short ?? def.name) + '</span>'
       + '<span class="count">0</span>';
     el.hotbar.appendChild(node);
     return node;
@@ -117,16 +127,23 @@ export function createHud() {
   el.hotbar.appendChild(charmSlot);
   const charmCount = charmSlot.querySelector('.count');
 
-  // The Sunstone Pick is a tool, not a block: it gets its own chip with the key that forges it, and
-  // it fills in the moment C succeeds. That is the whole tool progression, readable without a menu.
-  const toolSlot = document.createElement('span');
-  toolSlot.className = 'slot tool empty';
-  toolSlot.innerHTML = '<span class="key">C</span>'
-    + '<span class="swatch" style="--swatch:#f7d070"></span>'
-    + '<span class="name">Sunstone Pick</span>'
-    + '<span class="count">—</span>';
-  el.hotbar.appendChild(toolSlot);
+  // The picks are tools, not blocks: each gets its own chip with the key that forges it, and it
+  // fills in the moment the forge succeeds. The two chips together are the whole tool ladder,
+  // readable without a menu.
+  function toolChip(key, name, swatch, className) {
+    const node = document.createElement('span');
+    node.className = `slot tool ${className} empty`;
+    node.innerHTML = '<span class="key">' + key + '</span>'
+      + '<span class="swatch" style="--swatch:' + swatch + '"></span>'
+      + '<span class="name">' + name + '</span>'
+      + '<span class="count">\u2014</span>';
+    el.hotbar.appendChild(node);
+    return node;
+  }
+  const toolSlot = toolChip('C', 'Sunstone Pick', '#f7d070', 'sunstone');
   const toolCount = toolSlot.querySelector('.count');
+  const deepToolSlot = toolChip('G', 'Deepglass Pick', '#b077e0', 'deep');
+  const deepToolCount = deepToolSlot.querySelector('.count');
 
   // The forge panel: one row per recipe, built once from the same table the rules use.
   const recipeRows = RECIPES.map((recipe) => {
@@ -140,13 +157,6 @@ export function createHud() {
     return row;
   });
 
-  /** A recipe's cost with the player's own counts beside each ingredient: "3 Cragstone (5)". */
-  function costWithCounts(recipe, inventory) {
-    return recipe.cost
-      .map(([type, count]) => `${count} ${BLOCK_TYPES[type].name} (${inventory[type] ?? 0})`)
-      .join(' + ');
-  }
-
   let shownSlot = -1;
   let shownWarning = null;
   let shownNotice = null;
@@ -156,6 +166,68 @@ export function createHud() {
   let toastText = '';
   let toastTone = '';
   let shownCharmSeconds = -1;
+
+  // The minimap paints from the real world. The game hands it over once at boot; the map reads
+  // columns, never the shard list, so no buried Sunshard can leak a bearing through the picture.
+  let mapWorld = null;
+  const mapContext = el.minimap ? el.minimap.getContext('2d') : null;
+  let mapPaintedAt = -1;
+  let mapSignature = '';
+
+  function setMapSource(world) {
+    mapWorld = world;
+    mapSignature = '';
+  }
+
+  /**
+   * The island at a glance: dry land, drowned rock, the waterline as a band, and the player. It is
+   * redrawn only when something on it changes, so a still frame costs nothing.
+   */
+  function paintMinimap(run) {
+    if (!mapContext || !mapWorld || !el.minimap) return;
+    const size = mapWorld.size;
+    const cells = el.minimap.width / size;
+    const px = Math.floor(run.playerX ?? 0);
+    const pz = Math.floor(run.playerZ ?? 0);
+    const signature = `${mapWorld.seed}:${run.tideHeight}:${px}:${pz}:${run.structures}`;
+    if (signature === mapSignature) return;
+    mapSignature = signature;
+    mapContext.clearRect(0, 0, el.minimap.width, el.minimap.height);
+    mapContext.fillStyle = '#08131f';
+    mapContext.fillRect(0, 0, el.minimap.width, el.minimap.height);
+    for (let z = 0; z < size; z += 1) {
+      for (let x = 0; x < size; x += 1) {
+        const top = mapWorld.topAt(x, z);
+        if (top < 0) continue;
+        if (top < run.tideHeight) {
+          mapContext.fillStyle = '#124552';
+        } else if (top >= run.tideHeight + 7) {
+          mapContext.fillStyle = '#8cc257';
+        } else {
+          mapContext.fillStyle = '#5f9440';
+        }
+        mapContext.fillRect(x * cells, z * cells, cells, cells);
+      }
+    }
+    // The waterline itself, one pixel wide: the number on the clock as a shape.
+    mapContext.fillStyle = 'rgba(111, 240, 216, 0.5)';
+    for (let z = 0; z < size; z += 1) {
+      for (let x = 0; x < size; x += 1) {
+        if (mapWorld.topAt(x, z) !== run.tideHeight) continue;
+        mapContext.fillRect(x * cells, z * cells, cells, 1);
+      }
+    }
+    // The player: a warm dot with a notch showing which way the eyes point.
+    const cx = (px + 0.5) * cells;
+    const cz = (pz + 0.5) * cells;
+    mapContext.fillStyle = '#ffd98a';
+    mapContext.beginPath();
+    mapContext.arc(cx, cz, Math.max(2, cells * 0.9), 0, Math.PI * 2);
+    mapContext.fill();
+    mapContext.fillStyle = '#fff6e0';
+    mapContext.fillRect(cx - 1, cz - 1, 2, 2);
+    mapPaintedAt = performance.now();
+  }
 
   function toast(text, tone = 'info') {
     toastText = text;
@@ -219,8 +291,16 @@ export function createHud() {
     // the safe line the sea has reached. A player always knows how much further up is enough.
     if (el.buildLine) {
       const above = run.towerHeight > run.safeLine;
-      el.buildLine.textContent = `Tower ${run.towerHeight} m · Beacon y=30 · safe line +${run.safeLine}`;
+      el.buildLine.textContent = `Tower ${run.towerHeight} m · ${run.structures ?? 0} built · Beacon y=30 · safe line +${run.safeLine}`;
       el.buildLine.classList.toggle('above', above);
+    }
+
+    // The objective tracker: goal, next step, what is left. Three lines, no scrolling, painted from
+    // the run's own report so it can never ask for something already done.
+    if (el.tracker && run.tracker) {
+      el.trackerGoal.textContent = run.tracker.goal;
+      el.trackerStep.textContent = run.tracker.step;
+      el.trackerLeft.textContent = run.tracker.left;
     }
     if (el.landmarkLine) {
       const landmarks = run.landmarks || [];
@@ -323,24 +403,22 @@ export function createHud() {
       ? 'Sunstone Pick equipped: faster mining, longer reach, Deepglass yields'
       : 'Forge the Sunstone Pick: 1 Sunstone + 2 Cloudwood';
 
+    deepToolCount.textContent = run.hasDeepPick ? '\u2713' : '\u2014';
+    deepToolSlot.classList.toggle('empty', !run.hasDeepPick);
+    deepToolSlot.classList.toggle('ready', !!run.hasDeepPick);
+    deepToolSlot.title = run.hasDeepPick
+      ? 'Deepglass Pick equipped: fastest swing, longest reach, Coldfire yields'
+      : 'Forge the Deepglass Pick: 2 Deepglass + 1 Sunstone';
+
     // The forge is always open, and every row carries the cost AND the player's own count so a new
     // player can see exactly what is missing without pressing anything.
     for (let i = 0; i < RECIPES.length; i += 1) {
       recipeRows[i].classList.toggle('ready', canAfford(RECIPES[i], inventory));
       recipeRows[i].querySelector('.cost').textContent =
-        `${costWithCounts(RECIPES[i], inventory)} \u2014 ${RECIPES[i].blurb}`;
+        `${costWithCounts(RECIPES[i], inventory)} \u2014 ${blurbFor(RECIPES[i], run.charmSeconds)}`;
     }
 
-    // The charm gets shorter as stages get tighter, so its recipe row says the current number.
-    if (shownCharmSeconds !== run.charmSeconds) {
-      shownCharmSeconds = run.charmSeconds;
-      const charmRow = recipeRows.find((row) => row.dataset.id === 'charm');
-      const charmRecipe = RECIPES.find((recipe) => recipe.id === 'charm');
-      if (charmRow && charmRecipe) {
-        charmRow.querySelector('.cost').textContent =
-          `${costWithCounts(charmRecipe, inventory)} \u2014 holds the tide ${run.charmSeconds} s`;
-      }
-    }
+    paintMinimap(run);
 
     if (toastText && performance.now() > toastUntil) {
       el.toast.className = '';
@@ -379,6 +457,9 @@ export function createHud() {
     el.clearGoal.textContent = String(nextPlan.shardGoal);
     el.clearScore.textContent = String(run.score);
     if (el.clearTower) el.clearTower.textContent = `${run.towerHeight} m`;
+    // The building round's card: how much was built, and which pick carried the run.
+    if (el.clearStructures) el.clearStructures.textContent = String(run.structures ?? 0);
+    if (el.clearTool) el.clearTool.textContent = run.hasDeepPick ? 'Deepglass' : run.hasPick ? 'Sunstone' : 'Bare';
     if (el.clearPerfect) {
       el.clearPerfect.textContent = run.perfectText || '';
       el.clearPerfect.classList.toggle('on', !!run.perfect);
@@ -417,6 +498,7 @@ export function createHud() {
     showEnd,
     setMuted,
     setUnderwater,
+    setMapSource,
     toast,
     banner,
     clearToast,

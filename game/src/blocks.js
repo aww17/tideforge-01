@@ -1,20 +1,32 @@
-// The twelve materials Tideforge is made of. There are no textures: each block carries a top, side
+// The fifteen materials Tideforge is made of. There are no textures: every block carries a top, side
 // and bottom colour, painted into the mesh as vertex colours, so a block reads as lit from above
-// without a single image file. Sunshard and Sunstone add a little emissive glow of their own, and
-// the two mining tiers this round adds glow with them: Emberstone warm, Deepglass cold.
+// without a single image file. Sunshard, Sunstone and the three ores carry their own emissive glow.
 //
-// Mining is now a tier ladder: every block carries a hardness, the Sunstone Pick multiplies it down,
-// and Deepglass refuses a bare hand outright. Stepstone is the cheap platform block a tower is
-// actually built out of.
+// Mining is a tier ladder now, not a single tool: every block has a hardness, a tool scales the break
+// time down, and the two deep ores refuse a weaker tool outright (the gate itself lives in ores.js,
+// so the ore table and the gate cannot disagree). Stepstone is the cheap platform a climb is built
+// from; Tidewall is the cheap wall the sea cannot melt; a Beacon Platform is a Sunstone pad that
+// counts extra toward the Beacon's shield.
 //
 // Three of them behave differently from the rest:
-//   Sunstone  the only block the tide cannot take. Any block you place above the waterline
-//             hardens into it, and the forge makes more out of Cragstone and Loam.
-//   Anchor    a forged block that holds its whole column for one rise, then is spent. It is the
-//             one thing a player can spend to stop the sea taking a tower's footing.
+//   Sunstone  the only block the tide cannot take. Any block you place above the waterline hardens
+//             into it, and the forge makes more out of Cragstone and Loam.
+//   Anchor    a forged block that holds its whole column for one rise, then is spent.
 //   Sunshard  a run's objective, never a building material. A stage wants a full set of them.
+//
+// The stage table lives at the bottom: the one place that says how much harder each stage is.
 
-// It also owns the stage table below: the one place that says how much harder each stage is.
+import {
+  COLDFIRE,
+  DEEPGLASS,
+  EMBERSTONE,
+  ORES,
+  breakScaleFor,
+  oreGrade,
+  pickRequiredFor,
+} from './ores.js';
+
+export { COLDFIRE, DEEPGLASS, EMBERSTONE };
 
 export const AIR = 0;
 export const MEADOW = 1;
@@ -26,15 +38,19 @@ export const LEAFPUFF = 6;
 export const SUNSTONE = 7;
 export const DROWNED = 8;
 export const ANCHOR = 9;
-// The deeper-mining tiers this round adds: a warm mid-layer ore, a rare low-layer glass, and the
-// cheap platform block every tower is actually built out of.
-export const EMBERSTONE = 10;
-export const DEEPGLASS = 11;
 export const STEPSTONE = 12;
+// The building round adds two blocks with different jobs: a cheap wall the tide ignores, and a
+// Sunstone pad that steadies the Beacon. The ore ids sit in ores.js and are re-exported above.
+export const TIDEWALL = 13;
+export const PLATFORM = 14;
 
-/** Indexed by block id, so BLOCK_TYPES[type] is the definition and AIR has none. */
-export const BLOCK_TYPES = [
-  null,
+/**
+ * Indexed by block id, so BLOCK_TYPES[type] is the definition and AIR has none. The ids are not a
+ * dense run any more (the ore rows are owned by ores.js), so the table is filled by id instead of by
+ * array position: a gap can never shift a block's name onto its neighbour.
+ */
+export const BLOCK_TYPES = [];
+const PALETTE = [
   { id: MEADOW, name: 'Meadow', top: 0x8cc257, side: 0x5f9440, bottom: 0x6f4628, glow: 0 },
   { id: LOAM, name: 'Loam', top: 0x8a5a34, side: 0x74472a, bottom: 0x5e3920, glow: 0 },
   { id: CRAGSTONE, name: 'Cragstone', top: 0x9b9ea6, side: 0x808289, bottom: 0x6b6d74, glow: 0 },
@@ -44,15 +60,30 @@ export const BLOCK_TYPES = [
   { id: SUNSTONE, name: 'Sunstone', top: 0xf7d070, side: 0xeab13d, bottom: 0xc9902a, glow: 0.4 },
   { id: DROWNED, name: 'Drowned Rock', top: 0x24505e, side: 0x1b4050, bottom: 0x142f3d, glow: 0 },
   { id: ANCHOR, name: 'Anchor', top: 0x8fa2a9, side: 0x5d7078, bottom: 0x3d4d56, glow: 0.14 },
-  { id: EMBERSTONE, name: 'Emberstone', top: 0xd8733f, side: 0xb4552e, bottom: 0x8a3d20, glow: 0.32 },
-  { id: DEEPGLASS, name: 'Deepglass', top: 0x8fe0f0, side: 0x47a9cd, bottom: 0x236f92, glow: 0.5 },
   { id: STEPSTONE, name: 'Stepstone', top: 0xcfc7b0, side: 0xb0a58b, bottom: 0x8b8069, glow: 0 },
+  { id: TIDEWALL, name: 'Tidewall', top: 0x7fb8b0, side: 0x5b928d, bottom: 0x3f6f6c, glow: 0.08 },
+  { id: PLATFORM, name: 'Beacon Platform', short: 'Platform', top: 0xffe39a, side: 0xf3c352, bottom: 0xc79530, glow: 0.55 },
 ];
 
+for (const def of PALETTE) BLOCK_TYPES[def.id] = def;
+
+// The ore rows come straight out of ores.js: one table drives the palette, the hardness, the gate
+// and the forge, so a new ore is added in one place.
+for (const ore of ORES) {
+  BLOCK_TYPES[ore.id] = {
+    id: ore.id,
+    name: ore.name,
+    top: ore.top,
+    side: ore.side,
+    bottom: ore.bottom,
+    glow: ore.glow,
+  };
+}
+
 /**
- * How long one block of each material takes in the hand, in seconds. The Sunstone Pick scales this
- * down (see `breakTime`), which is the tool progression made audible and visible: a pick swings
- * faster and rings higher. Deepglass sits last because it cannot be broken by hand at all.
+ * How long one block of each material takes bare-handed, in seconds. The equipped tool scales this
+ * down (see `breakTime`), which is the tool progression made audible and visible. Coldfire sits last
+ * because it is the deepest, hardest row in the game.
  */
 const HARDNESS = {
   [MEADOW]: 0.13,
@@ -63,43 +94,46 @@ const HARDNESS = {
   [LEAFPUFF]: 0.1,
   [SUNSTONE]: 0.26,
   [ANCHOR]: 0.22,
-  [EMBERSTONE]: 0.26,
-  [DEEPGLASS]: 0.34,
   [STEPSTONE]: 0.16,
+  [TIDEWALL]: 0.18,
+  [PLATFORM]: 0.3,
 };
+for (const ore of ORES) HARDNESS[ore.id] = ore.hardness;
 
-/** What the Sunstone Pick multiplies a break time by: noticeably faster, never instant. */
-export const PICK_SPEED = 0.45;
-
-/** Seconds one block takes, with or without the pick. */
-export function breakTime(type, hasPick = false) {
+/** Seconds one block takes with the equipped tool tier (0 bare hands, 1 Sunstone, 2 Deepglass). */
+export function breakTime(type, tool = 0) {
   const base = HARDNESS[type] ?? 0.2;
-  return Math.max(0.05, base * (hasPick ? PICK_SPEED : 1));
+  return Math.max(0.05, base * breakScaleFor(tool));
 }
 
-/** Deepglass is the pick's gate: the lowest, richest layer will not yield to a bare hand. */
+/** Whether a block is gated behind a pick of some tier. Kept for the older callers. */
 export function needsPick(type) {
-  return type === DEEPGLASS;
+  return pickRequiredFor(type) > 0;
 }
 
-/**
- * The mining tier of a block, used for the crack pitch, the debris burst and the HUD line: 1 is
- * ordinary rock and soil, 2 is the warm Emberstone band, 3 is the rare Deepglass and a Sunshard.
- */
+/** The tool tier a block demands before it will break: 0, 1 or 2. */
+export function requiredToolTier(type) {
+  return pickRequiredFor(type);
+}
+
+/** The mining grade of a block, used for the crack pitch, debris and the HUD line. */
 export function oreTier(type) {
-  if (type === DEEPGLASS || type === SUNSHARD) return 3;
-  if (type === EMBERSTONE) return 2;
-  return 1;
+  return oreGrade(type);
 }
 
 /**
- * Slots 1-7 of the hotbar. Sunstone and Anchor start empty: both are forged, not mined. Sunstone is
- * the block the tide cannot take, and the Anchor holds a whole column for a single rise.
+ * The hotbar, in order. The first ten are on the number row (0 selects the tenth); the last three
+ * are reachable with the wheel. Tidewall and the Beacon Platform join the ore tiers here, so what
+ * the forge makes is immediately placeable.
  */
 export const PLACEABLE = [
   MEADOW, LOAM, CRAGSTONE, CLOUDWOOD, LEAFPUFF,
-  STEPSTONE, EMBERSTONE, DEEPGLASS, SUNSTONE, ANCHOR,
+  STEPSTONE, TIDEWALL, EMBERSTONE, DEEPGLASS, COLDFIRE,
+  SUNSTONE, PLATFORM, ANCHOR,
 ];
+
+/** The three blocks that count as a "structure" on the HUD: a platform, a wall, a wall of steps. */
+export const STRUCTURE_TYPES = new Set([STEPSTONE, TIDEWALL, PLATFORM, SUNSTONE]);
 
 /** Stage 1's numbers. From stage 2 on, `stagePlan` is the source of truth. */
 export const SHARD_GOAL = 6;
@@ -134,54 +168,6 @@ export function stagePlan(stage = 1) {
   };
 }
 
-/**
- * The forge. Each recipe costs blocks you mined and hands back either a tide-proof block or a Tide
- * Charm, which holds the clock still for `heldSeconds`. Both are one keypress during play.
- */
-export const RECIPES = [
-  {
-    id: 'sunstone',
-    key: 'Z',
-    name: 'Sunstone ×2',
-    blurb: 'tide-proof block',
-    cost: [[CRAGSTONE, 3], [LOAM, 1]],
-    gives: { type: SUNSTONE, count: 2 },
-  },
-  {
-    id: 'charm',
-    key: 'X',
-    name: 'Tide Charm',
-    // The HUD rewrites the seconds for the current stage; this is stage 1's wording.
-    blurb: 'holds the tide 20 s',
-    cost: [[LOAM, 4], [CLOUDWOOD, 2]],
-    gives: { charm: 1 },
-  },
-  {
-    id: 'anchor',
-    key: 'A',
-    name: 'Anchor',
-    blurb: 'holds one column for a rise',
-    cost: [[CRAGSTONE, 2], [LOAM, 2]],
-    gives: { type: ANCHOR, count: 1 },
-  },
-  {
-    id: 'pick',
-    key: 'C',
-    name: 'Sunstone Pick',
-    blurb: 'mines faster · required for Deepglass',
-    cost: [[SUNSTONE, 1], [CLOUDWOOD, 2]],
-    gives: { tool: 'pick' },
-  },
-  {
-    id: 'stepstone',
-    key: 'V',
-    name: 'Stepstone ×6',
-    blurb: 'cheap platform block',
-    cost: [[CRAGSTONE, 2]],
-    gives: { type: STEPSTONE, count: 6 },
-  },
-];
-
 export const CHARM_SECONDS = 20;
 
 export function blockName(type) {
@@ -189,19 +175,22 @@ export function blockName(type) {
   return def ? def.name : 'Air';
 }
 
-/** True for the blocks the tide leaves alone: Sunstone holds, and drowned rock is already lost. */
+/**
+ * True for the blocks the tide leaves alone: Sunstone holds, Drowned Rock is already lost, Tidewall
+ * is forged to shrug the sea off, and a Beacon Platform is Sunstone on a pad.
+ */
 export function tideProof(type) {
-  return type === SUNSTONE || type === DROWNED;
+  return type === SUNSTONE || type === DROWNED || type === TIDEWALL || type === PLATFORM;
 }
 
 /**
  * What a block becomes when it is placed: above the current waterline it hardens into Sunstone,
  * which the tide cannot melt; at or below the waterline it stays what it was, and the next rise
- * will take it. An Anchor is the exception: it stays an Anchor so its column can be spared, because
- * hardening it would trade the one block that can stop a rise for a block that merely survives it.
+ * will take it. Tidewall, Beacon Platform and Anchor are exceptions: all three are already
+ * tide-proof, so hardening them would only trade their job for a block that merely survives.
  */
 export function hardenedType(type, y, tideHeight) {
-  if (type === ANCHOR) return ANCHOR;
+  if (type === ANCHOR || type === TIDEWALL || type === PLATFORM) return type;
   return y > tideHeight ? SUNSTONE : type;
 }
 
@@ -219,16 +208,4 @@ export function hintBand(blocks) {
 /** One line describing a stage's rules, for the HUD and the hand-over card. */
 export function stageRules(plan) {
   return `${plan.interval} s tide \u00b7 ${plan.shardGoal} Sunshards \u00b7 ${plan.charmSeconds} s charm`;
-}
-
-/** Whether the inventory holds everything a recipe asks for. */
-export function canAfford(recipe, inventory) {
-  return recipe.cost.every(([type, count]) => (inventory[type] ?? 0) >= count);
-}
-
-/** A recipe's cost as "3 Cragstone + 1 Loam", for the forge panel and the HUD. */
-export function costLabel(recipe) {
-  return recipe.cost
-    .map(([type, count]) => `${count} ${BLOCK_TYPES[type].name}`)
-    .join(' + ');
 }

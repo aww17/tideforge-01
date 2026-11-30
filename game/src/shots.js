@@ -3,25 +3,31 @@
 // Beacon genuinely lit) and only then places the camera, so a screenshot is always a frame the game
 // itself could produce.
 //
-//   1-tide   the cover: stage 2's darker sea, five layers drowned, a Stepstone-and-Sunstone tower in it
-//   2-title  the title screen over the untouched island, landmarks on its skyline
-//   3-dig    the mining loop: a quarry with Emberstone, Deepglass and glinting Sunshards, pick in hand
-//   4-win    the Beacon touched, its surge resolved, clear card showing shards, tide, tower and score
+//   1-tide   the cover: stage 2's darker sea, a Sunstone tower with a Tidewall footing and a Beacon
+//            Platform, the Deepglass Pick in hand
+//   2-title  the title screen over the untouched island, its new features named on the card
+//   3-dig    the mining loop: a quarry with all three ores and glinting Sunshards, the deep pick in
+//            hand, the minimap and tracker on the HUD
+//   4-win    the Beacon touched over a Beacon Platform, its surge resolved, the clear card showing
+//            shards, tide, tower, structures, the tool and the score
 //
 // The names here are the query values; shots.json maps them to the four files in screenshots/.
 
 import {
   ANCHOR,
   CLOUDWOOD,
+  COLDFIRE,
   CRAGSTONE,
   DEEPGLASS,
   EMBERSTONE,
   LEAFPUFF,
   LOAM,
   MEADOW,
+  PLATFORM,
   STEPSTONE,
   SUNSHARD,
   SUNSTONE,
+  TIDEWALL,
   stagePlan,
 } from './blocks.js';
 import { MODE_TITLE } from './game.js';
@@ -159,6 +165,9 @@ export function stageShot(name, game) {
     put(world, sx - 4, floor, sz + 1, DEEPGLASS);
     put(world, sx - 4, floor + 1, sz + 1, EMBERSTONE);
     put(world, sx + 4, floor, sz - 2, DEEPGLASS);
+    // The violet core: the ore the Deepglass Pick is for, on the quarry's lowest step.
+    put(world, sx + 3, floor, sz + 3, COLDFIRE);
+    put(world, sx - 2, floor, sz + 3, COLDFIRE);
 
     // The start of the tower the shards paid for: cheap Stepstone first, Sunstone cap above.
     pillar(world, sx - 6, sz - 6, surface + 1, surface + 5, STEPSTONE);
@@ -166,6 +175,13 @@ export function stageShot(name, game) {
     slab(world, sx - 6, sz - 6, surface + 9, 1, MEADOW);
     put(world, sx - 6, surface + 10, sz - 6, LEAFPUFF);
     put(world, sx - 7, surface + 9, sz - 6, SUNSTONE);
+
+    // A Tidewall footing and a Beacon Platform on the lip: the two new structures, readable even
+    // from across the quarry.
+    for (let ox = 0; ox <= 3; ox += 1) put(world, sx - 8 + ox, surface + 1, sz - 8, TIDEWALL);
+    for (let oz = 0; oz <= 3; oz += 1) put(world, sx - 8, surface + 1, sz - 8 + oz, TIDEWALL);
+    put(world, sx - 6, surface + 2, sz - 6, PLATFORM);
+    put(world, sx - 5, surface + 2, sz - 6, PLATFORM);
 
     // Torchlight in the pit, so the shards read as treasure underground.
     const glow = new THREE.PointLight(0xffb347, 1.2, 14, 2);
@@ -192,10 +208,15 @@ export function stageShot(name, game) {
     game.setShards(1);
     // The pick is forged and visibly in hand, and the inventory carries ore + Stepstone so the forge
     // panel's "cost (your count)" rows show real numbers rather than zeros.
-    game.setPick(true);
+    game.run.walls = 7;
+    game.run.platforms = 2;
+    game.run.stepsBuilt = 5;
+    game.setToolTier(2);
     game.inventory[EMBERSTONE] = 5;
     game.inventory[DEEPGLASS] = 2;
+    game.inventory[COLDFIRE] = 1;
     game.inventory[STEPSTONE] = 14;
+    game.inventory[TIDEWALL] = 8;
     game.hint();
     // The first tutorial prompt, as stage 1 opens it: the still shows what a new player is told.
     game.tutorial();
@@ -228,15 +249,23 @@ export function stageShot(name, game) {
     player.pitch = 0.02;
 
     // Sunstone under the crystal: the shield the surge reads, and what makes a perfect stage still.
+    // Three of the nine pads are Beacon Platforms, which count triple: the new block is the reason
+    // this Beacon holds with room to spare.
     for (let ox = -1; ox <= 1; ox += 1) {
       for (let oz = -1; oz <= 1; oz += 1) put(world, cx + ox, 27, cz + oz, SUNSTONE);
     }
+    put(world, cx, 27, cz, PLATFORM);
+    put(world, cx + 1, 27, cz, PLATFORM);
+    put(world, cx, 27, cz + 1, PLATFORM);
+    game.run.walls = 4;
+    game.run.platforms = 3;
+    game.run.stepsBuilt = 6;
 
     const firstStage = stagePlan(1);
     game.forceTide(5, 5 * firstStage.interval + 6);
     game.setShards(firstStage.shardGoal);
     game.setCharms(1);
-    game.setPick(true);
+    game.setToolTier(2);
     // The still is a perfect stage: no shard lost on the way to this Beacon.
     game.run.drowned = 0;
     render.markDirty();
@@ -295,6 +324,12 @@ export function stageShot(name, game) {
   // And an Anchor at the tower's footing: the round's new block, armed at the waterline.
   put(world, tx, base, tz, ANCHOR);
   put(world, tx + 1, base, tz, ANCHOR);
+  // The building round's two structures on the drowned flank: a Tidewall footing that the next rise
+  // will pass over, and a Beacon Platform pad beside the tower.
+  for (let ox = -1; ox <= 1; ox += 1) put(world, tx + ox, base, tz + 1, TIDEWALL);
+  for (let oz = 2; oz <= 4; oz += 1) put(world, tx - 1, base, tz + oz, TIDEWALL);
+  put(world, tx - 1, base + 1, tz + 2, PLATFORM);
+  put(world, tx - 1, base + 1, tz + 3, PLATFORM);
 
   player.x = tx + 3.5;
   player.z = tz + 0.5;
@@ -305,11 +340,15 @@ export function stageShot(name, game) {
   const secondStage = stagePlan(2);
   // Four seconds out on stage 2's 35-second beat: the urgent red clock is lit for the cover.
   game.forceTide(5, 5 * secondStage.interval + 31);
+  game.run.walls = 5;
+  game.run.platforms = 2;
+  game.run.stepsBuilt = 4;
   game.setShards(4);
   game.setCharms(1);
-  game.setPick(true);
+  game.setToolTier(2);
   game.inventory[EMBERSTONE] = 3;
-  game.inventory[DEEPGLASS] = 1;
+  game.inventory[DEEPGLASS] = 2;
+  game.inventory[COLDFIRE] = 1;
   game.hint();
   render.markDirty();
 

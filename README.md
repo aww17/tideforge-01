@@ -14,6 +14,11 @@ dig that stage's full set of **Sunshards** out of the low rock before their laye
 a tower of Sunstone up to the **Beacon** at y = 30 and touch it. The Beacon stays cold and grey until
 the last shard is in hand, so the goal and the resource are the same thing.
 
+The rock is a ladder, not a wall: warm **Emberstone**, cold **Deepglass** and the violet **Coldfire**
+core each want a better pick. Forge the **Sunstone Pick**, then spend two Deepglass on the
+**Deepglass Pick** and the deepest ore opens. A **minimap** shows the island's shape and the rising
+waterline (never a shard), and a three-line **objective tracker** says what to do next.
+
 Clearing a stage does **not** end the run. It banks the score and starts the next stage on a freshly
 seeded island, with a faster tide, a bigger set and a shorter Tide Charm. Only the sea ends a run.
 
@@ -23,10 +28,10 @@ Built with Freebuff for make.fun's *Make Minecraft (with a twist!)* bounty.
 
 | Step | What you do | What the tide does about it |
 | --- | --- | --- |
-| **mine** | break Meadow, Loam, Cragstone, Cloudwood, Leafpuff; dig the warm **Emberstone** band and the rare **Deepglass**; `F` stacks one under your feet | the layer it reaches turns to Drowned Rock |
+| **mine** | break Meadow, Loam, Cragstone, Cloudwood, Leafpuff; dig the **Emberstone** band, the **Deepglass** floors and the **Coldfire** core; `F` stacks one under your feet | the layer it reaches turns to Drowned Rock |
 | **dig** | break down into the low rock for Sunshards (stage 1 buries ten, wants six) | a shard still buried when its layer drowns is lost for good |
-| **craft** | `Z` forges **Sunstone ×2**; `X` a **Tide Charm**; `C` the **Sunstone Pick** (faster mining, longer reach, the only way through Deepglass); `V` **Stepstone ×6**; `A` an Anchor | a charm (`T`) holds the clock still for the stage's charm time |
-| **build** | anything placed above the waterline hardens into Sunstone, which the sea cannot take | the higher your platform, the longer it stands |
+| **craft** | `Z` **Sunstone ×2**; `X` a **Tide Charm**; `C` the **Sunstone Pick**; `G` the **Deepglass Pick** (fastest swing, longest reach, the only way through Coldfire); `V` **Stepstone ×6**; `B` **Tidewall ×8**; `N` a **Beacon Platform**; `A` an Anchor | a charm (`T`) holds the clock still for the stage's charm time |
+| **build** | anything placed above the waterline hardens into Sunstone; Tidewall never melts, and a Beacon Platform counts triple toward the Beacon's shield | the higher your platform, the longer it stands |
 | **survive** | stay above the waterline: the sea ends a run that goes under | the last five seconds of each rise turn the screen red |
 | **clear** | carry the stage's full set to the Beacon; it answers only to a complete set | the next stage starts on a new island |
 
@@ -57,8 +62,11 @@ is banked at every clear and carried for the whole run; nothing is lost when a s
 
 The HUD helps you look without doing the looking:
 
-- **a proximity pulse every ten seconds** — `Nearest shard: 12 blocks away · warm`, then it fades.
-  It is a distance and a hot/warm/cold band, never a bearing: no arrow, no compass, no direction.
+- **a live proximity readout** — `Nearest shard: 12 blocks away · warm`, updated every frame. It is
+  a distance and a hot/warm/cold band, never a bearing: no arrow, no compass, no direction.
+- **a minimap** — the island's shape, the drowned rock and the waterline, with the player's own dot.
+  It is painted from the world's columns and never reads the shard list, so it cannot leak a bearing.
+- **an objective tracker** — goal, next step and what is left, in three lines above the hotbar.
 - **the next-layer preview** — `next layer +4 · 2 shards` says exactly which layer the next rise takes
   and whether anything is still buried in it, with a faint amber sheet in the world one layer above
   the sea.
@@ -102,7 +110,10 @@ requested over the network at runtime. It plays offline in desktop Chrome.
 | `Z` | forge Sunstone ×2 (3 Cragstone + 1 Loam) |
 | `X` | forge a Tide Charm (4 Loam + 2 Cloudwood) |
 | `C` | forge the Sunstone Pick (1 Sunstone + 2 Cloudwood) |
+| `G` | forge the Deepglass Pick (2 Deepglass + 1 Sunstone) |
 | `V` | forge Stepstone ×6 (2 Cragstone) |
+| `B` | forge Tidewall ×8 (2 Cragstone + 1 Loam) |
+| `N` | forge a Beacon Platform ×2 (2 Sunstone + 1 Coldfire) |
 | `T` | spend a Tide Charm: hold the tide for the stage's charm time |
 | `Enter` | skip a stage-clear card and start the next stage |
 | `R` | restart after a loss (fresh stage 1) |
@@ -117,12 +128,18 @@ requested over the network at runtime. It plays offline in desktop Chrome.
   the first thing a new run teaches you is that shards are underground and the tide is coming.
 - **Sunshard** — ten buried in the lowest three layers on stage 1 (more every stage); the stage's set
   lights the Beacon, so losing a few hurts but does not end the run on its own.
-- **Emberstone / Deepglass** — the two mining tiers: a warm mid-layer ore and a cold, rare low-layer
-  glass that a bare hand cannot break. Both are placeable, and the Sunstone Pick is what makes the
-  deep tier yield.
-- **Hollow caves and landmarks** — cave pockets with ore crusts riddle the rock, and two named places
-  break the skyline: a **Cragstone Arch** and a **Cloudwood Grove** with two Sunshards buried under it
-  (the deepest cave is the **Deepglass Hollow**). The HUD counts the landmarks as they are found.
+- **Emberstone / Deepglass / Coldfire** — the three mining tiers: a warm mid-layer ore, a cold
+  low-layer glass that needs the Sunstone Pick, and a violet core that needs the Deepglass Pick. All
+  three are placeable and all three feed the forge.
+- **Hollow caves and landmarks** — cave pockets with ore crusts riddle the rock, and a second, deeper
+  network drops chimneys to the Coldfire core. Four named places break the skyline and the
+  underworld: a **Cragstone Arch**, a **Cloudwood Grove** with two shards buried under it, a **Sunken
+  Grotto** with a shard cache of its own, and a **Cloudwood Spire** tall enough to steer by. The HUD
+  counts the landmarks as they are found, and the deepest shallow and deep caves are named
+  **Deepglass Hollow** and **Coldfire Deep**.
+- **Tidewall / Beacon Platform** — the building round's structures: a cheap wall block the sea cannot
+  melt, and a flat Sunstone pad that counts triple toward the Beacon's shield. The HUD counts what
+  has been built beside the tower height and the safe line.
 - **Amber glints** — every block face touching a buried Sunshard carries a faint amber sparkle, so a
   dig has a visible trail without ever giving a bearing.
 - **Stepstone** — the cheap platform block, twenty to start and six per two Cragstone: a tower goes
@@ -154,13 +171,15 @@ by standing at the crystal with a full set — so a still is a frame the game it
 game/index.html        the page, its HUD, the forge panel and its two full screens
 game/src/main.js       boot and the one loop
 game/src/world.js      seeded island generation, the spawn pit and the shard records
-game/src/blocks.js     the eight blocks, the recipes, the palette and the stage ladder
+game/src/blocks.js     the fifteen blocks, the palette, the break ladder and the stage table
+game/src/ores.js       the three ores: colours, tiers, depths, tool gates and forge uses
+game/src/crafting.js   every recipe, its cost, the forge trade, its toasts and its sounds
 game/src/render.js     scene, rising sea, waterline tint, Beacon, exposed-face meshing
 game/src/player.js     first-person movement, collision, sprint, coyote jump and the aiming ray
 game/src/input.js      keyboard, mouse look with pointer lock, held mine/place, forge keys
 game/src/tide.js       the per-stage rise, the drowning, the charm's hold
 game/src/game.js       the rules of a run: break, place, build up, craft, collect, win, lose
-game/src/hud.js        stage, shards, pips, clock, preview, hint, forge, hotbar, toast, screens
+game/src/hud.js        stage, shards, pips, clock, preview, hint, forge, minimap, tracker, screens
 game/src/audio.js      every sound synthesised with WebAudio behind a limiter
 game/src/shots.js      the four staged screenshot scenes
 main.ts                hand-in: copies game/ and screenshots/, writes dossier.json
@@ -172,7 +191,7 @@ scripts/shoot.mjs      captures shots.json in one headless browser
 ## Checks
 
 ```sh
-node scripts/verify.mjs            # 43 behaviour checks in headless Edge, plus a console/error gate
+node scripts/verify.mjs            # behaviour checks in headless Edge, plus a console/error gate
 node scripts/shoot.mjs             # re-render all four screenshots into screenshots/
 node scripts/shoot.mjs --only=3-dig  # re-take one scene
 mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts

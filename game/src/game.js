@@ -30,26 +30,34 @@ import {
   ANCHOR,
   BLOCK_TYPES,
   CHARM_SECONDS,
+  COLDFIRE,
   DEEPGLASS,
   EMBERSTONE,
   PLACEABLE,
-  RECIPES,
+  PLATFORM,
   SHARD_GOAL,
   STEPSTONE,
   SUNSHARD,
   SUNSTONE,
+  TIDEWALL,
   breakTime,
-  canAfford,
-  costLabel,
   hardenedType,
   hintBand,
-  needsPick,
   oreTier,
   stagePlan,
 } from './blocks.js';
+import { RECIPES, canAfford, costLabel, forge, summary } from './crafting.js';
 import {
-  PICK_REACH,
-  REACH,
+  canMineWith,
+  nextOreGate,
+  oreGateHint,
+  oreHint,
+  toolInfo,
+  toolName,
+  toolTierOf,
+} from './ores.js';
+import {
+  advanceSwing,
   canOccupy,
   createPlayer,
   eyePosition,
@@ -58,7 +66,9 @@ import {
   pickVoxel,
   playerFits,
   respawn,
+  startSwing,
   stepPlayer,
+  toolReach,
 } from './player.js';
 import { SURGE_LAYERS, SURGE_SECONDS, TIDE_INTERVAL, createTide } from './tide.js';
 
@@ -104,6 +114,8 @@ const TUTORIAL_STEPS = [
 
 export function createGame({ world, render, audio, hud }) {
   const player = createPlayer(world.spawn);
+  // The HUD paints the island from the world itself; give it the source once, at boot.
+  if (hud.setMapSource) hud.setMapSource(world);
   const inventory = { ...STARTING_BLOCKS };
   let slot = 0;
   let target = null;
@@ -112,8 +124,9 @@ export function createGame({ world, render, audio, hud }) {
   let raiseTimer = 0;
   let beaconTimer = 0;
   let warnedBelowTide = false;
-  // The tool, not a block: once forged it stays equipped for the whole run.
-  let pick = false;
+  // The tool, not a block: once forged it stays equipped for the whole run, and it is a tier, not a
+  // flag. 0 bare hands, 1 Sunstone Pick, 2 Deepglass Pick.
+  let toolTier = 0;
   let lastBreakCooldown = BREAK_FALLBACK;
 
   const run = {
@@ -128,6 +141,15 @@ export function createGame({ world, render, audio, hud }) {
     towerHeight: 0,
     safeLine: 0,
     hasPick: false,
+    hasDeepPick: false,
+    toolTier: 0,
+    toolName: 'Bare Hands',
+    // --- the building round: walls, platforms and the objective tracker --------------------
+    structures: 0,
+    walls: 0,
+    platforms: 0,
+    stepsBuilt: 0,
+    tracker: { goal: '', step: '', left: '' },
     landmarks: [],
     landmarksFound: [],
     tideHeight: 0,
@@ -219,6 +241,9 @@ export function createGame({ world, render, audio, hud }) {
     onBonusShard() {
       toast('A bonus Sunshard surfaced — grab it', 'good');
     },
+    onWallHold(count) {
+      toast(`${count} Tidewall${count === 1 ? '' : 's'} shrugged off the rise`, 'good');
+    },
     onAnchorHold(count) {
       run.anchorsPlaced = Math.max(0, run.anchorsPlaced - count);
       render.addShake(0.2);
@@ -255,12 +280,45 @@ export function createGame({ world, render, audio, hud }) {
       for (let oz = -1; oz <= 1; oz += 1) {
         for (let y = Math.floor(beacon.y) - 6; y <= Math.floor(beacon.y) - 1; y += 1) {
           const type = world.get(bx + ox, y, bz + oz);
+          // A Beacon Platform is Sunstone cut to a pad: it counts triple, which is what makes the
+          // new block worth its Coldfire. An Anchor is a one-shot brace, worth two.
           if (type === SUNSTONE) shield += 1;
+          else if (type === PLATFORM) shield += 3;
           else if (type === ANCHOR) shield += 2;
         }
       }
     }
     return shield;
+  }
+
+  /**
+   * The objective tracker's three lines. One place answers "what now": the goal, the next step, and
+   * what is actually left. It reads the same numbers the rest of the HUD uses, so it can never offer
+   * a step the run does not need.
+   */
+  function trackerLines() {
+    if (run.surge.active) {
+      const enough = run.surge.shield >= run.surge.required;
+      return {
+        goal: 'Outlast the Beacon surge',
+        step: enough ? 'Stay above the waterline' : 'Cap the Beacon with Sunstone or a Platform',
+        left: `${Math.ceil(run.surge.left)} s \u00b7 shield ${run.surge.shield}/${run.surge.required}`,
+      };
+    }
+    if (run.shards < run.shardGoal) {
+      const need = run.shardGoal - run.shards;
+      return {
+        goal: `Collect ${run.shardGoal} Sunshards (${run.shards}/${run.shardGoal})`,
+        step: `Dig the low rock \u2014 next tide takes +${run.nextLayer}`,
+        left: `${need} to light it \u00b7 ${world.aliveShards()} still buried`
+          + (run.atRisk > 0 ? ` \u00b7 ${run.atRisk} at risk` : ''),
+      };
+    }
+    return {
+      goal: 'Carry the set to the Beacon',
+      step: `Climb to y=30 \u00b7 tower ${run.towerHeight} m \u00b7 ${run.structures} built`,
+      left: `shield ${beaconShield()}/${run.surge.required} under the crystal`,
+    };
   }
 
   function refreshNumbers() {
@@ -269,7 +327,10 @@ export function createGame({ world, render, audio, hud }) {
     // The building goal, in the same units the HUD prints: how far above the spawn surface the
     // run's highest foot has been, against the Beacon at y=30 and the waterline right now.
     run.towerHeight = Math.max(0, Math.round(run.heightReached - (world.spawn.y - 1)));
-    run.hasPick = pick;
+    run.toolTier = toolTier;
+    run.hasPick = toolTier >= 1;
+    run.hasDeepPick = toolTier >= 2;
+    run.toolName = toolInfo(toolTier).name;
     run.landmarks = world.landmarks;
     run.tideHeld = tide.state.held;
     run.untilRise = tide.state.untilRise ?? TIDE_INTERVAL;
@@ -299,6 +360,11 @@ export function createGame({ world, render, audio, hud }) {
         + Math.max(0, islandLifetime() - run.elapsed) + run.streakBonus + run.bonusScore,
       );
     run.anchors = inventory[ANCHOR] ?? 0;
+    run.structures = run.walls + run.platforms + (run.stepsBuilt ?? 0);
+    // The minimap reads the walker's column and the tide; it never reads the shard list.
+    run.playerX = player.x;
+    run.playerZ = player.z;
+    run.tracker = trackerLines();
     run.ragingSoon = tide.state.ragingSoon;
     run.surge.active = tide.state.surge.active;
     run.surge.left = tide.state.surge.left;
@@ -319,9 +385,9 @@ export function createGame({ world, render, audio, hud }) {
     tide.reset(plan.interval);
     render.setStage(plan.stage);
     render.clearEffects();
-    render.setTool(false);
+    render.setToolLevel(0);
     render.markDirty();
-    pick = false;
+    toolTier = 0;
     lastBreakCooldown = BREAK_FALLBACK;
     for (const key of Object.keys(inventory)) inventory[key] = 0;
     Object.assign(inventory, STARTING_BLOCKS);
@@ -349,6 +415,14 @@ export function createGame({ world, render, audio, hud }) {
     run.towerHeight = 0;
     run.safeLine = 0;
     run.hasPick = false;
+    run.hasDeepPick = false;
+    run.toolTier = 0;
+    run.toolName = 'Bare Hands';
+    run.structures = 0;
+    run.walls = 0;
+    run.platforms = 0;
+    run.stepsBuilt = 0;
+    run.tracker = { goal: '', step: '', left: '' };
     run.landmarksFound = [];
     run.anchors = 0;
     run.anchorsPlaced = 0;
@@ -460,14 +534,16 @@ export function createGame({ world, render, audio, hud }) {
     const type = world.get(hit.x, hit.y, hit.z);
     if (type === AIR) return false;
 
-    // Deepglass is the pick's gate: the message says exactly what is missing, and says where.
-    if (needsPick(type) && !pick) {
-      toast('Deepglass needs a Sunstone Pick — press C in the forge', 'danger');
+    // The tool ladder's gate: the refusal names the block, the pick it wants and the forge key.
+    if (!canMineWith(type, toolTier)) {
+      toast(oreGateHint(type, toolTier), 'danger');
       audio.deny();
       return false;
     }
 
     const tier = oreTier(type);
+    // A swing on every break, with the arc the equipped pick earns: the tool is felt, not just read.
+    startSwing(player, toolTier);
     world.set(hit.x, hit.y, hit.z, AIR);
     render.markDirty();
     const def = BLOCK_TYPES[type];
@@ -476,6 +552,8 @@ export function createGame({ world, render, audio, hud }) {
     render.spawnDebris(hit.x, hit.y, hit.z, def.side, 7 + tier * 2, 3.4 + tier * 0.5, 0.55);
     audio.crackHit(3, tier);
     audio.oreBreak(tier);
+    audio.swing(toolTier);
+    if (tier >= 3) render.spawnOreFlash(hit.x, hit.y, hit.z, def.top, tier);
     run.blocksMined += 1;
     run.tutorial.mined = true;
 
@@ -529,6 +607,19 @@ export function createGame({ world, render, audio, hud }) {
     world.set(x, y, z, placed);
     inventory[type] -= 1;
     run.blocksPlaced += 1;
+    // The building round's three structures: a wall the sea ignores, a pad that steadies the
+    // Beacon, and the stairs a climb is made of. Each is a number on the HUD from this frame on.
+    if (type === TIDEWALL) {
+      run.walls += 1;
+      audio.wallSet();
+    } else if (type === PLATFORM) {
+      run.platforms += 1;
+      audio.platformSet();
+      render.spawnHardenFlash(x, y, z);
+      toast('Beacon Platform set — it counts triple for the Beacon shield', 'good');
+    } else if (type === STEPSTONE) {
+      run.stepsBuilt += 1;
+    }
     if (placed === ANCHOR) {
       run.anchorsPlaced += 1;
       toast('Anchor armed — it holds this column for one rise', 'good');
@@ -590,6 +681,9 @@ export function createGame({ world, render, audio, hud }) {
     world.set(cx, cy, cz, placed);
     inventory[type] -= 1;
     run.blocksPlaced += 1;
+    if (type === TIDEWALL) run.walls += 1;
+    else if (type === PLATFORM) run.platforms += 1;
+    else if (type === STEPSTONE) run.stepsBuilt += 1;
     if (placed === ANCHOR) run.anchorsPlaced += 1;
     player.y = cy + 1.02;
     player.vy = 0;
@@ -605,41 +699,55 @@ export function createGame({ world, render, audio, hud }) {
   }
 
   /** Spend mined blocks on a recipe. Returns true when something was made. */
+  /** Equip a pick tier. The tool is permanent, visible and refreshed everywhere at once. */
+  function equipTool(tier) {
+    toolTier = toolTierOf(tier);
+    render.setToolLevel(toolTier);
+    player.toolName = toolInfo(toolTier).name;
+    run.toolTier = toolTier;
+    run.hasPick = toolTier >= 1;
+    run.hasDeepPick = toolTier >= 2;
+    run.toolName = player.toolName;
+    refreshNumbers();
+  }
+
+  /**
+   * Spend mined blocks on a recipe. The trade itself lives in crafting.js; this function supplies the
+   * run's inventory and the run's voice, then turns a success into sparks in front of the player and
+   * a tick in the tutorial. A refusal has already said its line and made its sound by the time it
+   * returns.
+   */
   function craft(id) {
-    const recipe = RECIPES.find((entry) => entry.id === id);
-    if (!recipe) return false;
-    if (!canAfford(recipe, inventory)) {
-      toast(`${recipe.name}: need ${costLabel(recipe)}`, 'danger');
-      audio.deny();
-      return false;
-    }
-    for (const [type, count] of recipe.cost) inventory[type] -= count;
-    if (recipe.gives.tool === 'pick') {
-      // The tool is permanent and visible: a pick in the hand from this frame on, and the HUD's
-      // tool chip fills. Nothing else in the game is crafted just once.
-      pick = true;
-      render.setTool(true);
-      toast('Forged the Sunstone Pick — mine faster, and Deepglass will yield', 'good');
-      audio.pickForged();
-      run.tutorial.mined = true;
-      refreshNumbers();
-      return true;
-    }
-    if (recipe.gives.type !== undefined) {
-      inventory[recipe.gives.type] = Math.min(999, (inventory[recipe.gives.type] ?? 0) + recipe.gives.count);
-      // Forging a block selects it, so the next F or right click spends what was just made.
-      slot = PLACEABLE.indexOf(recipe.gives.type);
-      toast(recipe.gives.type === ANCHOR
-        ? `Forged an Anchor — tap ${slot + 1} to place it`
-        : `Forged ${recipe.name} — ${slot + 1} to place it`, 'good');
-    } else {
-      run.charms += recipe.gives.charm ?? 1;
-      toast(`Forged a Tide Charm — T holds the tide ${run.charmSeconds} s`, 'good');
-    }
+    const result = forge(id, {
+      inventory,
+      toolTier,
+      charmSeconds: run.charmSeconds,
+      say: toast,
+      sound: (name) => {
+        if (typeof audio[name] === 'function') audio[name]();
+      },
+      equipTool,
+      selectType: (type) => {
+        const index = PLACEABLE.indexOf(type);
+        if (index >= 0) slot = index;
+      },
+      addCharm: (count) => {
+        run.charms += count;
+      },
+    });
+    if (!result.ok) return false;
     // The tutorial watches what was actually made, not what was asked for.
     if (id === 'sunstone') run.tutorial.forged = true;
     if (id === 'charm') run.tutorial.charmed = true;
-    audio.forgeClang();
+    // Forge sparks at the block in front of the player: a craft is a place, not a menu.
+    const direction = lookDirection(player);
+    const sx = Math.floor(player.x + direction.x * 1.6);
+    const sy = Math.floor(player.y + 1.2 + direction.y * 1.6);
+    const sz = Math.floor(player.z + direction.z * 1.6);
+    const deep = result.recipe.gives.toolTier === 2;
+    const sparkColor = deep ? BLOCK_TYPES[DEEPGLASS].top : BLOCK_TYPES[SUNSTONE].top;
+    render.spawnForgeSparks(sx, sy, sz, sparkColor, deep ? 16 : 9);
+    refreshNumbers();
     return true;
   }
 
@@ -677,6 +785,7 @@ export function createGame({ world, render, audio, hud }) {
     const layers = Math.max(2, Math.min(SURGE_LAYERS, room));
     tide.beginSurge(SURGE_SECONDS, layers);
     render.setSurge(true, 0);
+    render.beaconSurgePulse();
     audio.surgeAlarm();
     hud.banner('BEACON SURGE', 'danger', 3.4);
     toast(`The sea answers. Survive ${SURGE_SECONDS} s with the Beacon shielded`, 'danger');
@@ -780,12 +889,15 @@ export function createGame({ world, render, audio, hud }) {
     if (controls.charm) useCharm();
 
     stepPlayer(world, player, dt, controls.move, controls.jump, !!controls.sprint);
+    advanceSwing(player, dt);
+    render.setSwing(player.swing);
     run.elapsed += dt;
     tide.update(dt);
 
     const direction = lookDirection(player);
-    // The pick's longer haft buys one more block of reach, so the tool changes how you stand.
-    target = pickVoxel(world, eyePosition(player), direction, pick ? PICK_REACH : REACH);
+    // Each pick's longer haft buys more reach, so the tool changes how you stand as well as how
+    // fast the block yields.
+    target = pickVoxel(world, eyePosition(player), direction, toolReach(toolTier));
     render.setHighlight(target ? target.x : null, target ? target.y : 0, target ? target.z : 0);
     // The crack overlay grows while the button is held and fades after a hit: three visible stages,
     // and a block that needs the pick shows them turning red instead of gold.
@@ -793,12 +905,12 @@ export function createGame({ world, render, audio, hud }) {
     const crack = target && breakTimer > 0
       ? Math.max(0, 1 - breakTimer / Math.max(0.001, lastBreakCooldown))
       : 0;
-    render.setCrack(target, crack, needsPick(targetType) && !pick);
+    render.setCrack(target, crack, !canMineWith(targetType, toolTier));
     if (target && controls.break && breakTimer <= 0) {
       const broke = breakBlock(target);
       lastBreakCooldown = broke
-        ? breakTime(targetType, pick)
-        : Math.max(0.3, breakTime(targetType, pick));
+        ? breakTime(targetType, toolTier)
+        : Math.max(0.3, breakTime(targetType, toolTier));
       breakTimer = lastBreakCooldown;
     }
     if (target && controls.place && placeTimer <= 0) {
@@ -925,13 +1037,28 @@ export function createGame({ world, render, audio, hud }) {
     },
     /** Equip (or unequip) the Sunstone Pick: the staged stills use this to show the tool in hand. */
     setPick(value = true) {
-      pick = !!value;
-      run.hasPick = pick;
-      render.setTool(pick);
-      refreshNumbers();
+      equipTool(value ? 1 : 0);
+    },
+    /** Put a specific pick tier in hand: the staged stills and the checks use this. */
+    setToolTier(tier = 0) {
+      equipTool(tier);
     },
     get hasPick() {
-      return pick;
+      return toolTier >= 1;
+    },
+    get hasDeepPick() {
+      return toolTier >= 2;
+    },
+    get toolTier() {
+      return toolTier;
+    },
+    /** The forge's one-line status, for the console and the checks. */
+    get forgeSummary() {
+      return summary(inventory, toolTier);
+    },
+    /** The tracker's three lines as the HUD is painting them. */
+    get tracker() {
+      return run.tracker;
     },
     setShards(count) {
       run.shards = count;

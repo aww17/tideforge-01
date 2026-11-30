@@ -35,6 +35,20 @@ function countGameFiles(dir: string): number {
 const gameFileCount = countGameFiles(gameRoot);
 const startedAt = new Date().toISOString();
 
+/** The newest edit under game/src: proof a dev server is serving the code just written, not a copy. */
+function newestSource(): number {
+  let newest = 0;
+  try {
+    for (const entry of readdirSync(join(gameRoot, 'src'), { withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      newest = Math.max(newest, statSync(join(gameRoot, 'src', entry.name)).mtimeMs);
+    }
+  } catch {
+    return newest;
+  }
+  return newest;
+}
+
 const argv = process.argv.slice(2);
 const flag = (name: string): string | null => {
   const index = argv.indexOf(`--${name}`);
@@ -88,6 +102,10 @@ const server = createServer((request, response) => {
       game: gameRoot,
       files: gameFileCount,
       started: startedAt,
+      // The building round's two new modules are named here, so a check can prove which checkout
+      // answered: a stale server on a neighbouring port reports an older source stamp.
+      modules: ['ores.js', 'crafting.js', 'world.js', 'hud.js'],
+      newestSource: newestSource(),
     });
     response.writeHead(200, {
       'content-type': 'application/json; charset=utf-8',

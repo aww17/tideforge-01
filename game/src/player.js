@@ -6,16 +6,52 @@
 // Two extras carry the twist: `playerFits` lets the build-up move check headroom before it stacks a
 // block under the player's feet, and `pointDistance` measures to a buried block for the shard
 // proximity hint. The hint is deliberately distance-only: the walker knows how far, never where.
+//
+// The tool ladder lives in ores.js, and this module reads it for the two things the body feels: the
+// reach from the eye and the swing. A swing is a short state on the walker, advanced every frame and
+// read by the renderer, so a mine is a motion rather than a number going down.
 
 import { AIR } from './blocks.js';
+import { reachFor, toolInfo, toolTierOf } from './ores.js';
 
 export const PLAYER_HALF = 0.32;
 export const PLAYER_HEIGHT = 1.8;
 export const EYE_HEIGHT = 1.62;
-// How far the crosshair reaches. The Sunstone Pick's longer haft buys one extra block of reach, so
-// the tool changes how the player stands as well as how fast the block yields.
+// How far the crosshair reaches bare-handed. The picks' longer hafts buy more, so the tool changes
+// how the player stands as well as how fast the block yields. The numbers come from ores.js.
 export const REACH = 6.5;
 export const PICK_REACH = 7.6;
+export const DEEP_PICK_REACH = 8.8;
+
+/** The crosshair's reach for an equipped tool tier (0 bare, 1 Sunstone, 2 Deepglass). */
+export function toolReach(tool = 0) {
+  return reachFor(tool);
+}
+
+/** How far one swing throws the tool, for the renderer's arc: the deeper pick swings wider. */
+export function swingPower(tool = 0) {
+  return toolTierOf(tool) >= 2 ? 1 : toolTierOf(tool) === 1 ? 0.8 : 0.62;
+}
+
+/** Begin a swing. The renderer reads `swing` (1 at the start, 0 at rest) and follows it down. */
+export function startSwing(player, tool = 0) {
+  player.swing = swingPower(tool);
+  player.swingAge = 0;
+  player.swings = (player.swings ?? 0) + 1;
+  player.toolName = toolInfo(tool).name;
+}
+
+/** Advance the swing clock; a swing lasts about a fifth of a second, regardless of the block. */
+export function advanceSwing(player, dt) {
+  if (!player.swing) return;
+  player.swingAge = (player.swingAge ?? 0) + dt;
+  const phase = Math.min(1, player.swingAge / 0.22);
+  player.swing = Math.max(0, (1 - phase)) * (player.swingPower ?? 1);
+  if (phase >= 1) {
+    player.swing = 0;
+    player.swingAge = 0;
+  }
+}
 
 const GRAVITY = 26;
 const JUMP_SPEED = 8.2;
@@ -40,6 +76,13 @@ export function createPlayer(spawn) {
     pitch: SPAWN_PITCH,
     onGround: false,
     coyote: 0,
+    // The swing: 0 at rest, up to 1 just after a break starts. The renderer reads it; the rules do
+    // not, which keeps the tool's feel out of its numbers.
+    swing: 0,
+    swingAge: 0,
+    swingPower: 0.62,
+    swings: 0,
+    toolName: 'Bare Hands',
   };
 }
 
@@ -54,6 +97,9 @@ export function respawn(player, spawn) {
   player.pitch = SPAWN_PITCH;
   player.onGround = false;
   player.coyote = 0;
+  player.swing = 0;
+  player.swingAge = 0;
+  player.toolName = 'Bare Hands';
 }
 
 /** Whether the player's box, placed at (x, y, z), overlaps any solid cell. */

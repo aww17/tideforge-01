@@ -142,6 +142,46 @@
   }
   #next-layer.risk { color: var(--red); }
 
+  /* ---------------------------------------------------- Minimap + tracker */
+  /* The minimap sits in the open sky between the shard card and the tide clock: close enough to
+     glance at, clear of both, and clear of the forge panel's top edge. */
+  #minimap {
+    position: absolute; top: 22px; left: 254px; width: 176px;
+    padding: 9px 11px 8px;
+  }
+  #minimap-canvas {
+    display: block; width: 154px; height: 154px; border-radius: 8px;
+    background: #08131f; border: 1px solid rgba(255, 212, 150, 0.16);
+    image-rendering: pixelated;
+  }
+  #minimap-legend {
+    display: flex; align-items: center; gap: 7px; margin-top: 6px;
+    font-size: 8.5px; letter-spacing: 0.08em; text-transform: uppercase;
+    color: rgba(255, 232, 200, 0.55);
+  }
+  #minimap-legend i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+  #minimap-legend .land { background: #8cc257; }
+  #minimap-legend .deep { background: #124552; }
+  #minimap-legend .you { background: #ffd98a; border-radius: 50%; }
+  #minimap-legend span { margin-right: 2px; }
+
+  #tracker {
+    position: absolute; bottom: 112px; left: 50%; transform: translateX(-50%);
+    width: min(392px, 34vw); padding: 8px 14px 9px;
+  }
+  #tracker-goal {
+    margin: 0; font-size: 12.5px; font-weight: 600; letter-spacing: 0.02em;
+    color: #ffe1ab;
+  }
+  #tracker-step {
+    margin: 3px 0 0; font-size: 10.5px; line-height: 1.4; letter-spacing: 0.02em;
+    color: rgba(255, 238, 214, 0.72);
+  }
+  #tracker-left {
+    margin: 3px 0 0; font-size: 9.5px; letter-spacing: 0.06em; text-transform: uppercase;
+    color: rgba(111, 240, 216, 0.62);
+  }
+
   #tide {
     position: absolute; top: 18px; left: 50%; transform: translateX(-50%);
     padding: 10px 34px 14px; text-align: center; min-width: 262px;
@@ -180,11 +220,11 @@
   @keyframes throb { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
 
   #hotbar {
-    position: absolute; bottom: 26px; left: 50%; transform: translateX(-50%);
-    display: flex; gap: 8px;
+    position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 5px;
   }
   .slot {
-    position: relative; width: 62px; padding: 8px 3px 6px; display: flex; flex-direction: column;
+    position: relative; width: 62px; padding: 8px 2px 6px; display: flex; flex-direction: column;
     align-items: center; gap: 5px; cursor: default;
     background: var(--panel); border: 1px solid var(--stroke); border-radius: 12px;
     color: #f4e7d4; font-family: inherit; transition: transform 0.12s ease, border-color 0.12s ease;
@@ -194,9 +234,11 @@
     box-shadow: 0 0 0 1px var(--amber), 0 12px 26px rgba(255, 160, 60, 0.28);
   }
   .slot.empty { opacity: 0.5; }
-  .slot.charm { width: 82px; border-color: rgba(111, 240, 216, 0.4); }
+  .slot.charm { width: 74px; border-color: rgba(111, 240, 216, 0.4); }
   .slot.charm.ready { border-color: var(--teal); box-shadow: 0 0 0 1px rgba(111, 240, 216, 0.5); }
-  .slot.tool { width: 92px; border-color: rgba(255, 198, 92, 0.36); }
+  .slot.tool { width: 82px; border-color: rgba(255, 198, 92, 0.36); }
+  .slot.tool.deep { border-color: rgba(176, 119, 224, 0.45); }
+  .slot.tool.deep.ready { border-color: #b077e0; box-shadow: 0 0 0 1px rgba(176, 119, 224, 0.55); }
   .slot.tool.ready { border-color: var(--amber); box-shadow: 0 0 0 1px rgba(255, 198, 92, 0.55); }
   .slot.tool .count { color: var(--teal); }
   .slot .key { position: absolute; top: 3px; left: 6px; font-size: 10px; color: rgba(255, 232, 200, 0.55); }
@@ -205,8 +247,9 @@
     box-shadow: inset 0 -6px 0 rgba(0, 0, 0, 0.16), inset 0 6px 0 rgba(255, 255, 255, 0.22);
   }
   .slot .name {
-    font-size: 9.5px; letter-spacing: 0.05em; text-transform: uppercase;
+    font-size: 8.5px; letter-spacing: 0.005em; text-transform: uppercase;
     color: rgba(255, 235, 210, 0.78); white-space: nowrap;
+    max-width: 100%; overflow: hidden; text-overflow: ellipsis;
   }
   .slot .count { position: absolute; right: 7px; top: 3px; font-size: 11px; font-weight: 700; color: var(--amber-soft); }
 
@@ -403,6 +446,12 @@
     <div class="stat panel"><span class="label">Height above sea</span><span class="value" id="height">0 m</span></div>
   </div>
 
+  <div id="minimap" class="panel">
+    <span class="label">Island &middot; tide</span>
+    <canvas id="minimap-canvas" width="154" height="154" aria-label="Minimap: dry land, drowned rock, the waterline and your position. Shard positions are never shown."></canvas>
+    <div id="minimap-legend"><i class="land"></i><span>land</span><i class="deep"></i><span>drowned</span><i class="you"></i><span>you</span></div>
+  </div>
+
   <div id="tide" class="panel">
     <div id="stage-line">Stage <b id="stage-number">1</b></div>
     <div id="tide-label">Tide rises in</div>
@@ -426,10 +475,17 @@
   <div id="crosshair"></div>
   <div id="hotbar"></div>
 
+  <div id="tracker" class="panel" aria-live="polite">
+    <p id="tracker-goal">Collect Sunshards</p>
+    <p id="tracker-step">Dig the low rock</p>
+    <p id="tracker-left">6 to light the Beacon</p>
+  </div>
+
   <div id="hint">
     <b>WASD</b> walk &middot; <b>Shift</b> run &middot; <b>Space</b> jump &middot; <b>F</b> build up<br>
-    <b>Left</b> mine &middot; <b>Right</b> place &middot; <b>1-0</b> block &middot; <b>Z</b>/<b>X</b> forge<br>
-    <b>C</b> pick &middot; <b>tap A</b> anchor &middot; <b>V</b> stepstone &middot; <b>T</b> hold tide &middot; <b>R</b> restart &middot; <b>M</b> mute
+    <b>Left</b> mine &middot; <b>Right</b> place &middot; <b>1-0</b>/wheel block &middot; <b>Z</b>/<b>X</b> forge<br>
+    <b>C</b> pick &middot; <b>G</b> deep pick &middot; <b>B</b> tidewall &middot; <b>N</b> platform &middot; <b>V</b> stepstone<br>
+    <b>tap A</b> anchor &middot; <b>T</b> hold tide &middot; <b>R</b> restart &middot; <b>M</b> mute
   </div>
 
   <div id="forge">
@@ -446,17 +502,18 @@
     <div class="eyebrow">A floating island &middot; a luminous tide</div>
     <h1>TIDEFORGE</h1>
     <p class="goal">Dig a full set of <b>Sunshards</b> out of the low rock, build a tower of <b>Sunstone</b> and <b>Stepstone</b> above the rising sea, and touch the Beacon at <b>y=30</b>. The Beacon answers with a <b>20-second surge</b> — outlast it and the stage clears. Clearing a stage starts the next, harder one on a new island.</p>
-    <p class="twist">Every stage beat the sea climbs one whole layer of the island and dissolves it. Anything you place above the waterline hardens into <b>Sunstone</b> with a visible flash; an <b>Anchor</b> holds a whole column for one rise. Every third rise is a <b>raging tide</b> that takes two layers and leaves a shard on the surface. Mine the warm <b>Emberstone</b> band and the rare <b>Deepglass</b>, forge the <b>Sunstone Pick</b> to mine faster and reach the deep ore, and follow the amber glints on rock that touches a buried shard. The HUD gives the nearest shard's distance — but never which way.</p>
+    <p class="twist">Every stage beat the sea climbs one whole layer of the island and dissolves it. Anything you place above the waterline hardens into <b>Sunstone</b> with a visible flash; a cheap <b>Tidewall</b> shrugs the sea off entirely; an <b>Anchor</b> holds a whole column for one rise; a <b>Beacon Platform</b> counts triple toward the Beacon's shield. Every third rise is a <b>raging tide</b> that takes two layers and leaves a shard on the surface. Mine the warm <b>Emberstone</b>, the cold <b>Deepglass</b> and the violet <b>Coldfire</b> core: the <b>Sunstone Pick</b> opens the deep rock, and the <b>Deepglass Pick</b> opens the core. A <b>minimap</b> and a three-line objective tracker keep the next step in view — and the shard hint still gives a distance, never a direction.</p>
     <div class="keys">
       <span><b>WASD</b>walk</span><span><b>Shift</b>run</span><span><b>Space</b>jump</span>
       <span><b>Mouse</b>look</span><span><b>LMB</b>mine</span><span><b>RMB</b>place</span>
-      <span><b>F</b>build up</span><span><b>1-0</b>block</span><span><b>Z</b>forge stone</span>
+      <span><b>F</b>build up</span><span><b>1-0</b>/wheel block</span><span><b>Z</b>forge stone</span>
       <span><b>X</b>forge charm</span><span><b>C</b>forge pick</span><span><b>V</b>stepstone</span>
+      <span><b>G</b>deep pick</span><span><b>B</b>tidewall</span><span><b>N</b>platform</span>
       <span><b>tap A</b>anchor</span><span><b>T</b>hold tide</span><span><b>R</b>restart</span>
-      <span class="wide"><b>Enter</b>skips a stage-clear card &middot; amber glints mark rock beside a buried shard &middot; the hint gives a distance, never a direction &middot; a perfect stage pays a free charm</span>
+      <span class="wide"><b>Enter</b>skips a stage-clear card &middot; the minimap shows land, not shards &middot; amber glints mark rock beside a buried shard &middot; the hint gives a distance, never a direction &middot; a perfect stage pays a free charm</span>
     </div>
     <button class="cta" id="play" type="button">Click to play</button>
-    <div class="foot">Stage 1: 6 Sunshards &middot; mine, craft, build above the waterline &middot; survive the surge &middot; M mutes</div>
+    <div class="foot">Stage 1: 6 Sunshards &middot; two picks, four structures &middot; survive the surge &middot; M mutes</div>
   </div>
 </div>
 
@@ -469,6 +526,8 @@
       <div><span class="k">Next tide</span><span class="v" id="clear-tide">35 s</span></div>
       <div><span class="k">Next shards</span><span class="v" id="clear-goal">7</span></div>
       <div><span class="k">Tower</span><span class="v" id="clear-tower">0 m</span></div>
+      <div><span class="k">Structures</span><span class="v" id="clear-structures">0</span></div>
+      <div><span class="k">Tool</span><span class="v" id="clear-tool">Bare</span></div>
       <div><span class="k">Score</span><span class="v" id="clear-score">0</span></div>
     </div>
     <p id="clear-perfect"></p>

@@ -10,11 +10,15 @@
 // is a new place rather than last stage's crater. A restart still returns to stage 1's island.
 //
 // Under the meadow the island is no longer solid: hollow cave pockets carry Emberstone and Deepglass
-// veins, two named landmarks (a Cragstone arch and a Cloudwood grove with a buried shard cache) break
-// up the skyline, and a Sunshard glints on the faces of the blocks that touch it.
+// veins, and a second, deeper cave network sinks to the bottom rows where the violet Coldfire core
+// sleeps. Four named landmarks break up the skyline and the underworld: a Cragstone arch, a Cloudwood
+// grove with a buried shard cache, a sunken grotto with a shard cache of its own, and a Cloudwood
+// spire tall enough to be seen from the spawn. A Sunshard glints on the faces of the blocks that
+// touch it.
 
 import {
   AIR,
+  COLDFIRE,
   CRAGSTONE,
   CLOUDWOOD,
   DEEPGLASS,
@@ -233,6 +237,59 @@ export function createWorld(seed) {
     }
   }
 
+  /**
+   * The second cave layer: chimneys that drop from the shallow band to a chamber on the island's
+   * floor, where the Coldfire core is. The shallow hollows are a place to stand; these are a place to
+   * go, and they are the only natural home of the ore the Deepglass Pick is for.
+   */
+  function carveDeepNetwork(random) {
+    const attempts = 6 + Math.floor(random() * 4);
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      const x = 5 + Math.floor(random() * (SIZE - 10));
+      const z = 5 + Math.floor(random() * (SIZE - 10));
+      const top = heights[z * SIZE + x];
+      const base = bases[z * SIZE + x];
+      if (base < 2 || top - base < 5) continue;
+      if (Math.abs(x - centre) < 4 && Math.abs(z - centre) < 4) continue;
+      const floor = base + 1;
+      let carved = 0;
+      for (let ox = -2; ox <= 2; ox += 1) {
+        for (let oz = -2; oz <= 2; oz += 1) {
+          for (let oy = 0; oy <= 2; oy += 1) {
+            if (Math.hypot(ox, oz) > 2.25) continue;
+            const cx = x + ox;
+            const cy = floor + oy;
+            const cz = z + oz;
+            if (cy <= base || cy >= top - 2) continue;
+            if (get(cx, cy, cz) === AIR) continue;
+            set(cx, cy, cz, AIR);
+            carved += 1;
+          }
+        }
+      }
+      if (carved < 8) continue;
+      // A chimney up into the shallow band: a hole in a cave floor that a dig can follow down.
+      for (let y = floor + 3; y <= Math.min(top - 2, floor + 6); y += 1) {
+        if (get(x, y, z) !== AIR) set(x, y, z, AIR);
+      }
+      // The crust: Coldfire in the floor row, Deepglass around it, Emberstone on the walls above.
+      for (let ox = -3; ox <= 3; ox += 1) {
+        for (let oz = -3; oz <= 3; oz += 1) {
+          for (let oy = -1; oy <= 2; oy += 1) {
+            const cx = x + ox;
+            const cy = floor + oy;
+            const cz = z + oz;
+            if (get(cx, cy, cz) !== CRAGSTONE) continue;
+            if (random() > 0.5) continue;
+            if (cy <= floor && random() < 0.45) set(cx, cy, cz, COLDFIRE);
+            else set(cx, cy, cz, cy <= floor ? DEEPGLASS : EMBERSTONE);
+          }
+        }
+      }
+      caves.push({ x, y: floor, z, radius: 2.4, deep: true });
+    }
+  }
+
   /** Ore pockets outside the caves too, so a vein can be found by its own colour in a wall. */
   function seedOres(random) {
     // Two deliberate bands: the warm tier in the middle rock where it is seen first, the deep tier in
@@ -250,6 +307,21 @@ export function createWorld(seed) {
         : base + Math.floor(random() * Math.min(2, span));
       if (get(x, y, z) !== CRAGSTONE) continue;
       set(x, y, z, warm ? EMBERSTONE : DEEPGLASS);
+    }
+
+    // The violet core: a handful of Coldfire pockets on the floor of the island, never in the middle
+    // band, and never in the spawn column. Every island carries a few, so the Deepglass Pick always
+    // has something to spend itself on.
+    for (let i = 0; i < 12; i += 1) {
+      const x = 4 + Math.floor(random() * (SIZE - 8));
+      const z = 4 + Math.floor(random() * (SIZE - 8));
+      const top = heights[z * SIZE + x];
+      const base = bases[z * SIZE + x];
+      if (base < 1 || top < 6) continue;
+      if (Math.abs(x - centre) < 4 && Math.abs(z - centre) < 4) continue;
+      const y = base + Math.floor(random() * Math.min(2, Math.max(1, top - base - 2)));
+      if (get(x, y, z) !== CRAGSTONE) continue;
+      set(x, y, z, COLDFIRE);
     }
   }
 
@@ -275,9 +347,101 @@ export function createWorld(seed) {
   }
 
   /**
-   * Two named structures that make the island read as a place rather than a disc: a Cragstone arch
-   * out on the rock, and a Cloudwood grove with a buried cache of two Sunshards under it. The deepest
-   * cave is named too. A player who learns the names learns where to dig.
+   * A sunken grotto: an open bowl cut two layers into the rock, its floor lined with Deepglass and a
+   * ring of Coldfire, with two Sunshards set into its walls. It is low and near the rim on purpose, so
+   * the sea finds it early: the cache is a gamble, not a vault.
+   */
+  function buildSunkenGrotto(random) {
+    for (let attempt = 0; attempt < 140; attempt += 1) {
+      const x = 4 + Math.floor(random() * (SIZE - 8));
+      const z = 4 + Math.floor(random() * (SIZE - 8));
+      if (Math.abs(x - centre) < 6 && Math.abs(z - centre) < 6) continue;
+      const top = topAt(x, z);
+      const base = bases[z * SIZE + x];
+      if (top < 6 || base < 1 || top - base < 3) continue;
+      const floor = base + 1;
+      let carved = 0;
+      for (let ox = -2; ox <= 2; ox += 1) {
+        for (let oz = -2; oz <= 2; oz += 1) {
+          if (Math.hypot(ox, oz) > 2.3) continue;
+          for (let oy = 0; oy <= 2; oy += 1) {
+            const cy = floor + oy;
+            if (cy >= top) continue;
+            if (get(x + ox, cy, z + oz) === AIR) continue;
+            set(x + ox, cy, z + oz, AIR);
+            carved += 1;
+          }
+        }
+      }
+      if (carved < 9) continue;
+      // A stone lip and an ore-lined floor, so the bowl reads as a place the sea made, not a crater.
+      for (let ox = -3; ox <= 3; ox += 1) {
+        for (let oz = -3; oz <= 3; oz += 1) {
+          if (Math.hypot(ox, oz) > 3.4) continue;
+          if (get(x + ox, floor, z + oz) === AIR) set(x + ox, floor, z + oz, CRAGSTONE);
+          if (Math.hypot(ox, oz) < 1.6) set(x + ox, floor, z + oz, DEEPGLASS);
+        }
+      }
+      // Four Coldfire stones at the rim of the floor: the deep ore, visible from the grotto's lip.
+      for (const [ox, oz] of [[-3, 0], [3, 0], [0, -3], [0, 3]]) {
+        set(x + ox, floor, z + oz, COLDFIRE);
+      }
+      // Two shards inside the walls: the cache that makes the grotto worth finding.
+      for (const [ox, oz] of [[-2, 0], [2, 1]]) {
+        const wx = x + ox;
+        const wz = z + oz;
+        if (get(wx, floor + 1, wz) === AIR) set(wx, floor + 1, wz, CRAGSTONE);
+        placeShard(wx, floor + 1, wz);
+      }
+      landmarks.push({ name: 'Sunken Grotto', x, y: floor, z });
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * A Cloudwood spire: a cleared pad, a trunk seven to nine blocks tall and a two-layer puff crown,
+   * with one Sunshard buried at its root. It is the tallest thing on most islands and the one landmark
+   * a player can navigate by from anywhere on the meadow.
+   */
+  function buildCloudwoodSpire(random) {
+    for (let attempt = 0; attempt < 120; attempt += 1) {
+      const x = 5 + Math.floor(random() * (SIZE - 10));
+      const z = 5 + Math.floor(random() * (SIZE - 10));
+      if (Math.abs(x - centre) < 5 && Math.abs(z - centre) < 5) continue;
+      const top = topAt(x, z);
+      if (top < 7 || get(x, top, z) !== MEADOW) continue;
+      // Clear a small pad so the trunk is not buried in an existing canopy.
+      for (let ox = -2; ox <= 2; ox += 1) {
+        for (let oz = -2; oz <= 2; oz += 1) {
+          for (let y = top + 1; y <= top + 14; y += 1) {
+            const type = get(x + ox, y, z + oz);
+            if (type === CLOUDWOOD || type === LEAFPUFF) set(x + ox, y, z + oz, AIR);
+          }
+        }
+      }
+      const trunk = 7 + Math.floor(random() * 3);
+      for (let step = 1; step <= trunk; step += 1) set(x, top + step, z, CLOUDWOOD);
+      const crown = top + trunk;
+      for (let ox = -2; ox <= 2; ox += 1) {
+        for (let oz = -2; oz <= 2; oz += 1) {
+          if (Math.hypot(ox, oz) > 2.4) continue;
+          set(x + ox, crown, z + oz, LEAFPUFF);
+          if (Math.hypot(ox, oz) <= 1.1) set(x + ox, crown + 1, z + oz, LEAFPUFF);
+        }
+      }
+      placeShard(x, top - 2, z);
+      landmarks.push({ name: 'Cloudwood Spire', x, y: crown, z });
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Four named structures that make the island read as a place rather than a disc: a Cragstone arch
+   * out on the rock, a Cloudwood grove with a buried cache of two Sunshards under it, the sunken
+   * grotto and the Cloudwood spire. The deepest caves are named too. A player who learns the names
+   * learns where to dig.
    */
   function buildLandmarks(random) {
     // The arch: two Cragstone legs and a lintel, on a solid enough column.
@@ -350,12 +514,64 @@ export function createWorld(seed) {
       }
     }
 
-    // The deepest hollow gets its name from what lines it.
-    let deepest = null;
-    for (const cave of caves) {
-      if (!deepest || cave.y < deepest.y) deepest = cave;
+    // The two new places this round: a grotto cache near the sea's reach and a spire over it. Both
+    // are guaranteed by a plain scan if the random sites were all taken, so no island is without them.
+    if (!buildSunkenGrotto(random)) {
+      for (let x = 4; x < SIZE - 4; x += 1) {
+        for (let z = 4; z < SIZE - 4; z += 1) {
+          if (Math.abs(x - centre) < 6 && Math.abs(z - centre) < 6) continue;
+          const top = topAt(x, z);
+          const base = bases[z * SIZE + x];
+          if (top < 6 || base < 1) continue;
+          const floor = base + 1;
+          for (let ox = -1; ox <= 1; ox += 1) {
+            for (let oz = -1; oz <= 1; oz += 1) {
+              for (let oy = 0; oy <= 1; oy += 1) set(x + ox, floor + oy, z + oz, AIR);
+              set(x + ox, floor, z + oz, CRAGSTONE);
+            }
+          }
+          set(x, floor, z, DEEPGLASS);
+          placeShard(x - 1, floor, z);
+          placeShard(x + 1, floor, z);
+          landmarks.push({ name: 'Sunken Grotto', x, y: floor, z });
+          x = SIZE;
+          break;
+        }
+      }
     }
-    if (deepest) landmarks.push({ name: 'Deepglass Hollow', x: deepest.x, y: deepest.y, z: deepest.z });
+    if (!buildCloudwoodSpire(random)) {
+      for (let x = 4; x < SIZE - 4; x += 1) {
+        for (let z = 4; z < SIZE - 4; z += 1) {
+          const top = topAt(x, z);
+          if (top < 7 || get(x, top, z) !== MEADOW) continue;
+          if (Math.abs(x - centre) < 4 && Math.abs(z - centre) < 4) continue;
+          for (let step = 1; step <= 7; step += 1) set(x, top + step, z, CLOUDWOOD);
+          for (let ox = -1; ox <= 1; ox += 1) {
+            for (let oz = -1; oz <= 1; oz += 1) set(x + ox, top + 7, z + oz, LEAFPUFF);
+          }
+          set(x, top + 8, z, LEAFPUFF);
+          landmarks.push({ name: 'Cloudwood Spire', x, y: top + 7, z });
+          x = SIZE;
+          break;
+        }
+      }
+    }
+
+    // The deepest hollow gets its name from what lines it, and the deep network gets its own: the
+    // Coldfire core is a different place from the shallow glass.
+    let deepest = null;
+    let deepestShallow = null;
+    for (const cave of caves) {
+      if (cave.deep) {
+        if (!deepest || cave.y < deepest.y) deepest = cave;
+      } else if (!deepestShallow || cave.y < deepestShallow.y) {
+        deepestShallow = cave;
+      }
+    }
+    if (deepestShallow) {
+      landmarks.push({ name: 'Deepglass Hollow', x: deepestShallow.x, y: deepestShallow.y, z: deepestShallow.z });
+    }
+    if (deepest) landmarks.push({ name: 'Coldfire Deep', x: deepest.x, y: deepest.y, z: deepest.z });
   }
 
   /** A handful of Cloudwood groves with teal Leafpuff canopies. */
@@ -490,6 +706,7 @@ export function createWorld(seed) {
     // Caves before shards (never bury one in an already-hollow pocket), then the shallow groves,
     // then the two named landmarks, then the opening pit so the tutorial still wins the first view.
     carveCaves(random);
+    carveDeepNetwork(random);
     seedOres(random);
     seedShards(random, shardCount);
     plantGroves(random);

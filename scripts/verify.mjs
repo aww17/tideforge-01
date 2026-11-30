@@ -5,9 +5,10 @@
 // They cover the stage ladder (a win hands over to a harder stage instead of ending the run, and the
 // score is carried), the live distance-only shard hint, the next-layer preview and the shard streak,
 // as well as the tide, the forge, the Beacon surge, the Anchor, the tutorial, the raging tide and the
-// perfect-stage bonus this round adds. The final round's checks add the mining tiers (both ores in
-// the rock, Deepglass gated on the pick), the Stepstone and Pick recipes, the glints and landmarks,
-// and the always-visible build goal and forge counts.
+// perfect-stage bonus this round adds. The final round's checks add the mining tiers (all three ores
+// in the rock, both picks and the Coldfire gate), the Stepstone, Tidewall and Beacon Platform
+// recipes, the glints and landmarks, the minimap and objective tracker, and the always-visible build
+// goal and forge counts.
 //
 // usage: node scripts/verify.mjs [url]
 
@@ -94,9 +95,12 @@ function send(method, params = {}) {
 // the shipped rules without needing a keyboard or a mouse.
 const CHECKS = `(() => {
   const { game, world, render } = window.__tideforge;
-  const { CRAGSTONE, LOAM, CLOUDWOOD, SUNSHARD, SUNSTONE, ANCHOR, DROWNED, EMBERSTONE, DEEPGLASS, STEPSTONE } = {
+  const {
+    CRAGSTONE, LOAM, CLOUDWOOD, SUNSHARD, SUNSTONE, ANCHOR, DROWNED,
+    EMBERSTONE, DEEPGLASS, STEPSTONE, TIDEWALL, PLATFORM, COLDFIRE,
+  } = {
     CRAGSTONE: 3, LOAM: 2, CLOUDWOOD: 5, SUNSHARD: 4, SUNSTONE: 7, ANCHOR: 9, DROWNED: 8,
-    EMBERSTONE: 10, DEEPGLASS: 11, STEPSTONE: 12,
+    EMBERSTONE: 10, DEEPGLASS: 11, STEPSTONE: 12, TIDEWALL: 13, PLATFORM: 14, COLDFIRE: 15,
   };
   const results = [];
   const idle = {
@@ -503,6 +507,98 @@ const CHECKS = `(() => {
   check('two quick shards make a streak',
     game.run.streak === 2 && game.run.streakBonus >= 25 && game.run.shards === 2,
     'streak ' + game.run.streak + ', bonus ' + game.run.streakBonus + ', shards ' + game.run.shards);
+
+  // --- The building round: the third ore, both picks, the two structures and the new HUD ---------
+  game.start();
+  check('the island carries the violet Coldfire core too', countType(COLDFIRE) > 0, countType(COLDFIRE) + ' coldfire');
+  check('the two new landmarks are on every island',
+    world.landmarks.some((entry) => entry.name === 'Sunken Grotto')
+      && world.landmarks.some((entry) => entry.name === 'Cloudwood Spire'),
+    world.landmarks.map((entry) => entry.name).join(' / '));
+
+  // The Deepglass Pick: 2 Deepglass + 1 Sunstone, the fastest swing and the Coldfire gate.
+  game.start();
+  game.inventory[DEEPGLASS] = 2;
+  game.inventory[SUNSTONE] = 1;
+  const sunstoneForDeep = game.inventory[SUNSTONE];
+  step(1, { craft: 'deepglass' });
+  check('G forges the Deepglass Pick from Deepglass and Sunstone',
+    game.hasDeepPick && game.toolTier === 2 && game.inventory[DEEPGLASS] === 0
+      && game.inventory[SUNSTONE] === sunstoneForDeep - 1,
+    'tier ' + game.toolTier + ', deepglass ' + game.inventory[DEEPGLASS]);
+  check('a second Deepglass Pick is refused instead of spending the ore',
+    !game.craft('deepglass') && game.inventory[DEEPGLASS] === 0, game.inventory[DEEPGLASS]);
+  check('the HUD fills the deep pick chip',
+    !document.querySelector('.slot.tool.deep').classList.contains('empty')
+      && document.querySelector('.slot.tool.deep .count').textContent !== '\u2014',
+    document.querySelector('.slot.tool.deep .count').textContent);
+
+  // Coldfire is the deep pick's gate: bare hands and the Sunstone Pick both refuse it.
+  game.start();
+  const coldY = world.topAt(18, 18) + 1;
+  world.set(18, coldY, 18, COLDFIRE);
+  game.player.x = 18.5;
+  game.player.z = 18.5;
+  game.player.y = coldY + 2;
+  game.player.vy = 0;
+  game.player.yaw = 0;
+  game.player.pitch = -1.5;
+  step(1, { break: true });
+  check('Coldfire refuses a bare hand', world.get(18, coldY, 18) === COLDFIRE, world.get(18, coldY, 18));
+  game.setToolTier(1);
+  step(20);
+  step(1, { break: true });
+  check('Coldfire refuses the Sunstone Pick', world.get(18, coldY, 18) === COLDFIRE, world.get(18, coldY, 18));
+  game.setToolTier(2);
+  step(20);
+  step(1, { break: true });
+  check('Coldfire yields to the Deepglass Pick', world.get(18, coldY, 18) === 0, world.get(18, coldY, 18));
+
+  // Tidewall: cheap, placeable, and the one wall the sea does not melt.
+  game.start();
+  const cragForWall = game.inventory[CRAGSTONE];
+  const wallsBefore = game.inventory[TIDEWALL] ?? 0;
+  step(1, { craft: 'tidewall' });
+  check('B forges eight Tidewall from two Cragstone and one Loam',
+    game.inventory[TIDEWALL] === wallsBefore + 8 && game.inventory[CRAGSTONE] === cragForWall - 2,
+    game.inventory[TIDEWALL] + ' tidewall');
+  world.set(4, 13, 4, TIDEWALL);
+  game.tide.meltLayer(13);
+  check('Tidewall survives the rise that takes the rock', world.get(4, 13, 4) === TIDEWALL,
+    world.get(4, 13, 4));
+
+  // Beacon Platform: a Sunstone pad that counts triple for the Beacon's shield.
+  game.start();
+  game.inventory[SUNSTONE] = 2;
+  game.inventory[COLDFIRE] = 1;
+  step(1, { craft: 'platform' });
+  check('N forges two Beacon Platforms from Sunstone and Coldfire',
+    game.inventory[PLATFORM] === 2 && game.inventory[COLDFIRE] === 0, game.inventory[PLATFORM] + ' platforms');
+  const padBeacon = render.beacon;
+  check('an empty 3x3 under the Beacon has no shield', game.beaconShield() === 0, game.beaconShield());
+  world.set(Math.floor(padBeacon.x), Math.floor(padBeacon.y) - 6, Math.floor(padBeacon.z), PLATFORM);
+  check('a Beacon Platform counts triple for the shield', game.beaconShield() === 3, game.beaconShield());
+  world.set(Math.floor(padBeacon.x) + 1, Math.floor(padBeacon.y) - 6, Math.floor(padBeacon.z), SUNSTONE);
+  check('Sunstone and a Platform add up under the crystal', game.beaconShield() === 4, game.beaconShield());
+
+  // The HUD's new panels: a painted minimap and a three-line objective tracker.
+  game.start();
+  step(2);
+  const mapNode = document.getElementById('minimap-canvas');
+  const mapPixels = mapNode.getContext('2d').getImageData(0, 0, mapNode.width, mapNode.height).data;
+  let paintedPixels = 0;
+  for (let i = 3; i < mapPixels.length; i += 4) if (mapPixels[i] > 0) paintedPixels += 1;
+  check('the minimap paints the island', paintedPixels > 400, paintedPixels + ' painted pixels');
+  check('the objective tracker names the goal and the next step',
+    /Collect 6 Sunshards/.test(document.getElementById('tracker-goal').textContent)
+      && /next tide/.test(document.getElementById('tracker-step').textContent)
+      && /still buried/.test(document.getElementById('tracker-left').textContent),
+    document.getElementById('tracker-goal').textContent + ' / ' + document.getElementById('tracker-left').textContent);
+  check('the build line counts structures as well as height',
+    document.getElementById('build-line').textContent.indexOf(' built') > 0,
+    document.getElementById('build-line').textContent);
+  check('the HUD minimap never reveals a shard',
+    !/shard/i.test(document.getElementById('minimap').textContent), document.getElementById('minimap').textContent);
 
   // The adaptive bed is part of the audio kit the game drives.
   check('the ambient bed follows the stage',

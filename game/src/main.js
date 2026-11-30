@@ -50,12 +50,18 @@ function runShot(name) {
     // The final round's new state, so a re-shoot prints what the still shows (tool in hand, tower
     // height) instead of only the stage and the hint.
     pick: game.run.hasPick,
+    deepPick: game.run.hasDeepPick,
+    toolTier: game.run.toolTier,
     tower: game.run.towerHeight,
+    structures: game.run.structures,
     safeLine: game.run.safeLine,
+    tracker: game.run.tracker ? game.run.tracker.goal : null,
+    minimap: !!document.getElementById('minimap-canvas'),
   };
   let painted = 0;
   function paint() {
     render.camera.updateMatrixWorld();
+    render.setSwing(0);
     render.updateSea(0);
     render.updateEffects(0);
     render.render(0);

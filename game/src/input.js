@@ -8,8 +8,12 @@
 //
 // A is both strafe-left and the Anchor's forge key, so the two are told apart by length: holding A
 // strafes, and a quick tap forges an Anchor (the recipe still has to be affordable, which the game
-// checks). WASD walking is unchanged. C forges the Sunstone Pick and V forges Stepstone, the two new
-// crafts this round adds; both are one-shot keys like Z and X.
+// checks). WASD walking is unchanged. C forges the Sunstone Pick and V forges Stepstone; the
+// building round adds G for the Deepglass Pick, B for Tidewall and N for a Beacon Platform. All six
+// are one-shot keys like Z and X.
+//
+// The hotbar is thirteen slots now. The number row selects the first ten (0 is the tenth), and the
+// wheel walks all thirteen, so every forged block is reachable without a menu.
 
 const MOVE_KEYS = {
   forward: ['KeyW', 'ArrowUp'],
@@ -21,9 +25,10 @@ const MOVE_KEYS = {
   sprint: ['ShiftLeft', 'ShiftRight'],
 };
 
-// Ten block slots now (the three new ores and Stepstone joined the hotbar). Keys 1-9 pick the first
-// nine; 0 picks the Anchor in the tenth.
-const SLOT_COUNT = 10;
+// Thirteen block slots: the original six, then Tidewall and Stepstone, the three ores, Sunstone,
+// the Beacon Platform and the Anchor. Keys 1-9 pick the first nine; 0 picks the tenth (Coldfire);
+// the wheel walks all thirteen.
+const SLOT_COUNT = 13;
 /** A tap shorter than this forges an Anchor; a longer hold is a strafe. */
 const ANCHOR_TAP_MS = 200;
 
@@ -68,6 +73,9 @@ export function createInput(canvas) {
     if (event.code === 'KeyX') craftQueued = 'charm';
     if (event.code === 'KeyC') craftQueued = 'pick';
     if (event.code === 'KeyV') craftQueued = 'stepstone';
+    if (event.code === 'KeyG') craftQueued = 'deepglass';
+    if (event.code === 'KeyB') craftQueued = 'tidewall';
+    if (event.code === 'KeyN') craftQueued = 'platform';
     if (event.code === 'KeyA') aDownAt = performance.now();
     if (event.code === 'KeyT') charmQueued = true;
     // Both rows of digits select a hotbar slot: a laptop's number row and a desk keyboard's pad.

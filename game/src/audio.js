@@ -210,6 +210,38 @@ export function createAudio() {
       tone(523.25, 0.45, { type: 'triangle', gain: 0.24, slideTo: 659.25 });
       tone(1318.5, 0.55, { type: 'sine', gain: 0.1, delay: 0.06 });
     },
+    /** The Deepglass Pick: the brass note a fifth higher, with a glassy ring that the first pick lacks. */
+    deepglassPickForged() {
+      noise(0.12, 3600, 0.24, 'bandpass');
+      tone(783.99, 0.5, { type: 'triangle', gain: 0.22, slideTo: 987.77 });
+      tone(1568, 0.9, { type: 'sine', gain: 0.12, delay: 0.05 });
+      tone(2093, 0.7, { type: 'sine', gain: 0.07, delay: 0.13 });
+      noise(0.5, 5200, 0.08, 'highpass', 0.08);
+    },
+    /** The Beacon Platform is forged: a low Sunstone thump and a flat, steadying fifth. */
+    platformForged() {
+      noise(0.14, 1800, 0.3, 'bandpass');
+      tone(261.63, 0.6, { type: 'triangle', gain: 0.24, slideTo: 246.94 });
+      tone(392, 0.8, { type: 'sine', gain: 0.12, delay: 0.04 });
+    },
+    /** A swing of the pick, pitched by tier: bare hands thud, the deep pick rings. */
+    swing(tier = 0) {
+      const level = Math.max(0, Math.min(2, Math.floor(Number(tier) || 0)));
+      noise(0.06, 900 + level * 700, 0.12 + level * 0.03, 'bandpass');
+      if (level > 0) tone(220 * (1 + level * 0.5), 0.07, { type: 'triangle', gain: 0.04, slideTo: 180 });
+    },
+    /** A Tidewall set into place: a wet, solid thunk, distinct from Sunstone's spark. */
+    wallSet() {
+      noise(0.16, 360, 0.32, 'lowpass');
+      tone(98, 0.2, { type: 'triangle', gain: 0.2, slideTo: 74 });
+      noise(0.12, 1500, 0.1, 'bandpass', 0.03);
+    },
+    /** A Beacon Platform set: a warm chime under the thunk, because it is a structure, not a wall. */
+    platformSet() {
+      noise(0.12, 420, 0.3, 'lowpass');
+      tone(392, 0.35, { type: 'sine', gain: 0.16, slideTo: 523.25 });
+      tone(783.99, 0.5, { type: 'sine', gain: 0.08, delay: 0.05 });
+    },
     /** Discovering a named landmark: a short, soft two-note motif under the ambience. */
     landmarkFound() {
       tone(587.3, 0.5, { type: 'sine', gain: 0.09 });

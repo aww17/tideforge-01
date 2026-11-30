@@ -292,6 +292,34 @@ export function createRender(canvas, world) {
   tool.visible = false;
   camera.add(tool);
 
+  // The Deepglass Pick: the same haft, a violet crystal head and a glowing tip. It is a separate
+  // group rather than a recolour, so the swapped tool reads as a different object in a still.
+  const deepTool = new THREE.Group();
+  const deepHaft = new THREE.Mesh(
+    new THREE.BoxGeometry(0.07, 0.82, 0.07),
+    new THREE.MeshLambertMaterial({ color: 0xd8c7a2, emissive: 0x4a3a1c, emissiveIntensity: 0.1 }),
+  );
+  const deepHead = new THREE.Mesh(
+    new THREE.BoxGeometry(0.62, 0.12, 0.12),
+    new THREE.MeshLambertMaterial({ color: 0xb077e0, emissive: 0x7a4aa8, emissiveIntensity: 0.7 }),
+  );
+  deepHead.position.y = 0.38;
+  const deepTip = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.14, 0),
+    new THREE.MeshLambertMaterial({ color: 0xe8b6ff, emissive: 0xb077e0, emissiveIntensity: 0.8 }),
+  );
+  deepTip.position.set(0.27, 0.33, 0);
+  deepTool.add(deepHaft, deepHead, deepTip);
+  deepTool.scale.setScalar(0.34);
+  deepTool.position.set(0.78, -0.74, -1.06);
+  deepTool.rotation.set(-0.12, -0.42, 0.62);
+  deepTool.visible = false;
+  camera.add(deepTool);
+
+  // The swing: the game sets this every frame from the walker's own swing state, so a break is a
+  // motion in the hand rather than a number on the block.
+  let swingAmount = 0;
+
   let dirty = true;
   let waterLevel = 0;
   const scratch = new THREE.Color();
@@ -817,8 +845,18 @@ export function createRender(canvas, world) {
 
     // The glints breathe so they read as a sparkle rather than as a painted dot.
     glintMaterial.opacity = 0.34 + (Math.sin(elapsed * 3.1) + 1) * 0.16;
-    // The pick rests in the hand with a small idle bob.
-    if (tool.visible) tool.position.y = -0.74 + Math.sin(elapsed * 2.2) * 0.008;
+    // The picks rest in the hand with a small idle bob, and arc when the game reports a swing.
+    const bob = Math.sin(elapsed * 2.2) * 0.008;
+    if (tool.visible) {
+      tool.position.y = -0.74 + bob + swingAmount * 0.14;
+      tool.rotation.z = 0.62 - swingAmount * 0.95;
+      tool.rotation.x = -0.12 - swingAmount * 0.25;
+    }
+    if (deepTool.visible) {
+      deepTool.position.y = -0.74 + bob + swingAmount * 0.16;
+      deepTool.rotation.z = 0.62 - swingAmount * 1.1;
+      deepTool.rotation.x = -0.12 - swingAmount * 0.28;
+    }
 
     renderer.render(scene, camera);
   }
@@ -851,8 +889,49 @@ export function createRender(canvas, world) {
     riseSplash,
     setBeaconPowered,
     spawnHardenFlash,
+    /** A burst of forge sparks at a point: the craft made something, and it shows. */
+    spawnForgeSparks(x, y, z, color = 0xffcf72, count = 9) {
+      spawnDebris(x, y, z, color, count, 2.8, 0.7);
+    },
+    /** A brighter halo for a high-grade ore coming free: Deepglass and Coldfire get their own light. */
+    spawnOreFlash(x, y, z, color = 0x8fe0f0, tier = 3) {
+      const mesh = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.5 + tier * 0.08, 0),
+        new THREE.MeshBasicMaterial({
+          color,
+          transparent: true,
+          opacity: 0.5,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      mesh.position.set(x + 0.5, y + 0.55, z + 0.5);
+      scene.add(mesh);
+      flashes.push({ mesh, age: 0, life: 0.45 });
+    },
+    /** The Beacon answers the last shard: a column of amber sparks climbing the crystal's light. */
+    beaconSurgePulse() {
+      spawnDebris(BEACON.x, BEACON.y - 2.2, BEACON.z, 0xffcf72, 26, 6.5, 1.5);
+      addShake(0.32);
+    },
+    /** The walker's swing, 0..1, set every frame by the game. */
+    setSwing(amount) {
+      swingAmount = Math.max(0, Math.min(1, Number(amount) || 0));
+    },
+    get swing() {
+      return swingAmount;
+    },
+    /**
+     * Put a tier of pick in the hand: 0 none, 1 Sunstone, 2 Deepglass. The older `setTool` boolean
+     * is kept as a one-line wrapper for the staged scenes that predate the ladder.
+     */
+    setToolLevel(tier = 0) {
+      const level = Math.max(0, Math.min(2, Math.floor(Number(tier) || 0)));
+      tool.visible = level >= 1;
+      deepTool.visible = level >= 2;
+    },
     setTool(visible) {
-      tool.visible = !!visible;
+      this.setToolLevel(visible ? 1 : 0);
     },
     /**
      * Show the crack stages on the block under the crosshair. `amount` is 0..1 within the current

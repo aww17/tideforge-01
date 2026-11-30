@@ -8,9 +8,11 @@
 // One browser is reused for a whole batch, which keeps the four stills consistent in renderer and
 // profile and makes a re-shoot a single command.
 //
-// Each shot also reads back the page's own window.__shotMeta (stage, mode, shard goal, hint line), so
-// a re-shoot prints what the still actually shows instead of trusting the file name. `--only=3-dig`
-// re-takes a single scene when one frame is all that changed.
+// Each shot also reads back the page's own window.__shotMeta (stage, mode, shard goal, hint line,
+// pick tier, structures built, tracker goal and whether the minimap is on the page), so a re-shoot
+// prints what the still actually shows instead of trusting the file name. A capture over the gate's
+// 256 KiB cap is a hard error here rather than a rejection at hand-in. `--only=3-dig` re-takes a
+// single scene when one frame is all that changed.
 
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -189,6 +191,13 @@ try {
     });
     const bytes = Buffer.from(capture.data, 'base64');
     writeFileSync(shot.file, bytes);
+    // The hand-in gate refuses an image over 256 KiB; fail here, with the file name, instead.
+    if (bytes.length > 262144) {
+      throw new Error(`${shot.file} is ${bytes.length} bytes, over the 256 KiB screenshot cap`);
+    }
+    if (shot.width > 1280 || shot.height > 1280 || Math.min(shot.width, shot.height) < 480) {
+      throw new Error(`${shot.file} is ${shot.width}x${shot.height}: outside the 1280/480 capture bounds`);
+    }
 
     const title = await evaluate('document.title');
     const meta = await evaluate('JSON.stringify(window.__shotMeta ?? null)');
@@ -197,7 +206,11 @@ try {
     console.log(`wrote ${shot.file} (${bytes.length} bytes, ${shot.width}x${shot.height}) from "${title}" — ${stageLine}`);
     if (shot.note) console.log(`  scene: ${shot.note}`);
     if (parsed?.hint) console.log(`  hint: ${parsed.hint}`);
-    if (parsed?.pick) console.log(`  pick: in hand · tower ${parsed.tower ?? 0} m · safe line +${parsed.safeLine ?? 0}`);
+    if (parsed?.pick) {
+      console.log(`  pick: tier ${parsed.toolTier ?? 1}${parsed.deepPick ? ' (Deepglass)' : ''}`
+        + ` · tower ${parsed.tower ?? 0} m · ${parsed.structures ?? 0} built · safe line +${parsed.safeLine ?? 0}`);
+    }
+    if (parsed) console.log(`  hud: minimap ${parsed.minimap ? 'on' : 'off'} · tracker "${parsed.tracker ?? '—'}"`);
     if (shot.stage && parsed && parsed.stage !== shot.stage) {
       console.log(`  warning: shots.json expects stage ${shot.stage}, the page staged ${parsed.stage}`);
     }
