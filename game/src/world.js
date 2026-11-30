@@ -23,7 +23,6 @@ import {
   CLOUDWOOD,
   DEEPGLASS,
   EMBERSTONE,
-  LEAFPUFF,
   LOAM,
   MEADOW,
   SHARD_COUNT,
@@ -339,10 +338,10 @@ export function createWorld(seed) {
     for (let ox = -1; ox <= 1; ox += 1) {
       for (let oz = -1; oz <= 1; oz += 1) {
         if (ox !== 0 && oz !== 0) continue;
-        if (get(x + ox, crown, z + oz) === AIR) set(x + ox, crown, z + oz, LEAFPUFF);
+        if (get(x + ox, crown, z + oz) === AIR) set(x + ox, crown, z + oz, MEADOW);
       }
     }
-    if (get(x, crown + 1, z) === AIR) set(x, crown + 1, z, LEAFPUFF);
+    if (get(x, crown + 1, z) === AIR) set(x, crown + 1, z, MEADOW);
     return true;
   }
 
@@ -416,7 +415,7 @@ export function createWorld(seed) {
         for (let oz = -2; oz <= 2; oz += 1) {
           for (let y = top + 1; y <= top + 14; y += 1) {
             const type = get(x + ox, y, z + oz);
-            if (type === CLOUDWOOD || type === LEAFPUFF) set(x + ox, y, z + oz, AIR);
+            if (type === CLOUDWOOD || type === MEADOW) set(x + ox, y, z + oz, AIR);
           }
         }
       }
@@ -426,8 +425,8 @@ export function createWorld(seed) {
       for (let ox = -2; ox <= 2; ox += 1) {
         for (let oz = -2; oz <= 2; oz += 1) {
           if (Math.hypot(ox, oz) > 2.4) continue;
-          set(x + ox, crown, z + oz, LEAFPUFF);
-          if (Math.hypot(ox, oz) <= 1.1) set(x + ox, crown + 1, z + oz, LEAFPUFF);
+          set(x + ox, crown, z + oz, MEADOW);
+          if (Math.hypot(ox, oz) <= 1.1) set(x + ox, crown + 1, z + oz, MEADOW);
         }
       }
       placeShard(x, top - 2, z);
@@ -493,7 +492,7 @@ export function createWorld(seed) {
             for (let oz = -1; oz <= 1; oz += 1) {
               for (let y = top + 1; y <= top + 9; y += 1) {
                 const type = get(x + ox, y, z + oz);
-                if (type === CLOUDWOOD || type === LEAFPUFF) set(x + ox, y, z + oz, AIR);
+                if (type === CLOUDWOOD || type === MEADOW) set(x + ox, y, z + oz, AIR);
               }
             }
           }
@@ -501,10 +500,10 @@ export function createWorld(seed) {
           for (let ox = -1; ox <= 1; ox += 1) {
             for (let oz = -1; oz <= 1; oz += 1) {
               if (ox !== 0 && oz !== 0) continue;
-              set(x + ox, top + 4, z + oz, LEAFPUFF);
+              set(x + ox, top + 4, z + oz, MEADOW);
             }
           }
-          set(x, top + 5, z, LEAFPUFF);
+          set(x, top + 5, z, MEADOW);
           placeShard(x, top - 2, z);
           placeShard(x + 1, top - 2, z + 1);
           landmarks.push({ name: 'Cloudwood Grove', x, y: top, z });
@@ -547,9 +546,9 @@ export function createWorld(seed) {
           if (Math.abs(x - centre) < 4 && Math.abs(z - centre) < 4) continue;
           for (let step = 1; step <= 7; step += 1) set(x, top + step, z, CLOUDWOOD);
           for (let ox = -1; ox <= 1; ox += 1) {
-            for (let oz = -1; oz <= 1; oz += 1) set(x + ox, top + 7, z + oz, LEAFPUFF);
+            for (let oz = -1; oz <= 1; oz += 1) set(x + ox, top + 7, z + oz, MEADOW);
           }
-          set(x, top + 8, z, LEAFPUFF);
+          set(x, top + 8, z, MEADOW);
           landmarks.push({ name: 'Cloudwood Spire', x, y: top + 7, z });
           x = SIZE;
           break;
@@ -574,7 +573,7 @@ export function createWorld(seed) {
     if (deepest) landmarks.push({ name: 'Coldfire Deep', x: deepest.x, y: deepest.y, z: deepest.z });
   }
 
-  /** A handful of Cloudwood groves with teal Leafpuff canopies. */
+  /** A handful of Cloudwood groves with green Meadow canopies (Leafpuff was cut as decoration). */
   function plantGroves(random) {
     const count = 6 + Math.floor(random() * 3);
     for (let grove = 0; grove < count; grove += 1) {
@@ -591,10 +590,10 @@ export function createWorld(seed) {
         for (let oz = -1; oz <= 1; oz += 1) {
           const corner = ox !== 0 && oz !== 0;
           if (corner) continue;
-          if (get(x + ox, crown, z + oz) === AIR) set(x + ox, crown, z + oz, LEAFPUFF);
+          if (get(x + ox, crown, z + oz) === AIR) set(x + ox, crown, z + oz, MEADOW);
         }
       }
-      set(x, crown + 1, z, LEAFPUFF);
+      set(x, crown + 1, z, MEADOW);
     }
   }
 
@@ -628,7 +627,7 @@ export function createWorld(seed) {
         // Clear trunks and canopies above the pit so it reads as a hole in the meadow.
         for (let y = top + 1; y <= top + 6; y += 1) {
           const type = get(px + ox, y, pz + oz);
-          if (type === CLOUDWOOD || type === LEAFPUFF) set(px + ox, y, pz + oz, AIR);
+          if (type === CLOUDWOOD || type === MEADOW) set(px + ox, y, pz + oz, AIR);
         }
       }
     }
@@ -643,7 +642,7 @@ export function createWorld(seed) {
       for (let oz = -4; oz <= 4; oz += 1) {
         for (let y = top + 1; y <= top + 8; y += 1) {
           const type = get(px + ox, y, pz + oz);
-          if (type === CLOUDWOOD || type === LEAFPUFF) set(px + ox, y, pz + oz, AIR);
+          if (type === CLOUDWOOD || type === MEADOW) set(px + ox, y, pz + oz, AIR);
         }
       }
     }

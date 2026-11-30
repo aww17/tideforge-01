@@ -3,7 +3,7 @@
 // Beacon genuinely lit) and only then places the camera, so a screenshot is always a frame the game
 // itself could produce.
 //
-//   1-tide   the cover: stage 2's darker sea, a Sunstone tower with a Tidewall footing and a Beacon
+//   1-tide   the cover: stage 2's darker sea, a Sunstone tower with a Stepstone footing and a Beacon
 //            Platform, the Deepglass Pick in hand
 //   2-title  the title screen over the untouched island, its new features named on the card
 //   3-dig    the mining loop: a quarry with all three ores and glinting Sunshards, the deep pick in
@@ -20,14 +20,12 @@ import {
   CRAGSTONE,
   DEEPGLASS,
   EMBERSTONE,
-  LEAFPUFF,
   LOAM,
   MEADOW,
   PLATFORM,
   STEPSTONE,
   SUNSHARD,
   SUNSTONE,
-  TIDEWALL,
   stagePlan,
 } from './blocks.js';
 import { MODE_TITLE } from './game.js';
@@ -87,8 +85,7 @@ function yawTo(fromX, fromZ, toX, toZ) {
 function groundAt(world, x, z) {
   let y = world.topAt(x, z);
   while (y > 0) {
-    const type = world.get(x, y, z);
-    if (type !== CLOUDWOOD && type !== LEAFPUFF) break;
+    if (world.get(x, y, z) !== CLOUDWOOD) break;
     y -= 1;
   }
   return y;
@@ -134,7 +131,7 @@ export function stageShot(name, game) {
       for (let oz = -16; oz <= 16; oz += 1) {
         for (let y = surface - 4; y <= surface + 18; y += 1) {
           const type = world.get(sx + ox, y, sz + oz);
-          if (type === CLOUDWOOD || type === LEAFPUFF) put(world, sx + ox, y, sz + oz, 0);
+          if (type === CLOUDWOOD || type === MEADOW) put(world, sx + ox, y, sz + oz, 0);
         }
       }
     }
@@ -173,13 +170,13 @@ export function stageShot(name, game) {
     pillar(world, sx - 6, sz - 6, surface + 1, surface + 5, STEPSTONE);
     pillar(world, sx - 6, sz - 6, surface + 6, surface + 8, SUNSTONE);
     slab(world, sx - 6, sz - 6, surface + 9, 1, MEADOW);
-    put(world, sx - 6, surface + 10, sz - 6, LEAFPUFF);
+    put(world, sx - 6, surface + 10, sz - 6, MEADOW);
     put(world, sx - 7, surface + 9, sz - 6, SUNSTONE);
 
-    // A Tidewall footing and a Beacon Platform on the lip: the two new structures, readable even
-    // from across the quarry.
-    for (let ox = 0; ox <= 3; ox += 1) put(world, sx - 8 + ox, surface + 1, sz - 8, TIDEWALL);
-    for (let oz = 0; oz <= 3; oz += 1) put(world, sx - 8, surface + 1, sz - 8 + oz, TIDEWALL);
+    // A Stepstone footing and a Beacon Platform on the lip: the cheap builder and the Beacon pad,
+    // readable even from across the quarry.
+    for (let ox = 0; ox <= 3; ox += 1) put(world, sx - 8 + ox, surface + 1, sz - 8, STEPSTONE);
+    for (let oz = 0; oz <= 3; oz += 1) put(world, sx - 8, surface + 1, sz - 8 + oz, STEPSTONE);
     put(world, sx - 6, surface + 2, sz - 6, PLATFORM);
     put(world, sx - 5, surface + 2, sz - 6, PLATFORM);
 
@@ -208,7 +205,6 @@ export function stageShot(name, game) {
     game.setShards(1);
     // The pick is forged and visibly in hand, and the inventory carries ore + Stepstone so the forge
     // panel's "cost (your count)" rows show real numbers rather than zeros.
-    game.run.walls = 7;
     game.run.platforms = 2;
     game.run.stepsBuilt = 5;
     game.setToolTier(2);
@@ -216,10 +212,11 @@ export function stageShot(name, game) {
     game.inventory[DEEPGLASS] = 2;
     game.inventory[COLDFIRE] = 1;
     game.inventory[STEPSTONE] = 14;
-    game.inventory[TIDEWALL] = 8;
     game.hint();
+    // A stored Shield, so the still proves the HUD icon and the faint ring exist in play.
+    game.run.shields = 1;
+    game.render.setShield(player.x, player.y, player.z, true);
     // The first tutorial prompt, as stage 1 opens it: the still shows what a new player is told.
-    game.tutorial();
     game.toast('Sunshards in the rock — dig before the tide', 'good');
     render.markDirty();
     aimCamera(render.camera, player);
@@ -257,7 +254,6 @@ export function stageShot(name, game) {
     put(world, cx, 27, cz, PLATFORM);
     put(world, cx + 1, 27, cz, PLATFORM);
     put(world, cx, 27, cz + 1, PLATFORM);
-    game.run.walls = 4;
     game.run.platforms = 3;
     game.run.stepsBuilt = 6;
 
@@ -307,9 +303,9 @@ export function stageShot(name, game) {
   put(world, tx + 2, base + 4, tz + 2, EMBERSTONE);
   slab(world, tx, tz, base + 7, 1, MEADOW);
   put(world, tx, base + 7, tz, CLOUDWOOD);
-  put(world, tx, base + 8, tz, LEAFPUFF);
-  put(world, tx + 1, base + 8, tz, LEAFPUFF);
-  put(world, tx - 1, base + 8, tz, LEAFPUFF);
+  put(world, tx, base + 8, tz, MEADOW);
+  put(world, tx + 1, base + 8, tz, MEADOW);
+  put(world, tx - 1, base + 8, tz, MEADOW);
 
   // A half-built bridge heading for the Beacon, its last blocks still Meadow and Loam.
   for (let ox = 2; ox <= 7; ox += 1) put(world, tx + ox, base + 7, tz, ox <= 4 ? SUNSTONE : MEADOW);
@@ -320,14 +316,14 @@ export function stageShot(name, game) {
   const sx2 = 11;
   const sz2 = 25;
   pillar(world, sx2, sz2, 1, 9, SUNSTONE);
-  put(world, sx2, 10, sz2, LEAFPUFF);
+  put(world, sx2, 10, sz2, MEADOW);
   // And an Anchor at the tower's footing: the round's new block, armed at the waterline.
   put(world, tx, base, tz, ANCHOR);
   put(world, tx + 1, base, tz, ANCHOR);
-  // The building round's two structures on the drowned flank: a Tidewall footing that the next rise
-  // will pass over, and a Beacon Platform pad beside the tower.
-  for (let ox = -1; ox <= 1; ox += 1) put(world, tx + ox, base, tz + 1, TIDEWALL);
-  for (let oz = 2; oz <= 4; oz += 1) put(world, tx - 1, base, tz + oz, TIDEWALL);
+  // The builder's structures on the drowned flank: a Stepstone footing the next rise will pass
+  // over, and a Beacon Platform pad beside the tower.
+  for (let ox = -1; ox <= 1; ox += 1) put(world, tx + ox, base, tz + 1, STEPSTONE);
+  for (let oz = 2; oz <= 4; oz += 1) put(world, tx - 1, base, tz + oz, STEPSTONE);
   put(world, tx - 1, base + 1, tz + 2, PLATFORM);
   put(world, tx - 1, base + 1, tz + 3, PLATFORM);
 
@@ -340,7 +336,6 @@ export function stageShot(name, game) {
   const secondStage = stagePlan(2);
   // Four seconds out on stage 2's 35-second beat: the urgent red clock is lit for the cover.
   game.forceTide(5, 5 * secondStage.interval + 31);
-  game.run.walls = 5;
   game.run.platforms = 2;
   game.run.stepsBuilt = 4;
   game.setShards(4);
@@ -349,6 +344,8 @@ export function stageShot(name, game) {
   game.inventory[EMBERSTONE] = 3;
   game.inventory[DEEPGLASS] = 2;
   game.inventory[COLDFIRE] = 1;
+  game.run.shields = 1;
+  render.setShield(player.x, player.y, player.z, true);
   game.hint();
   render.markDirty();
 

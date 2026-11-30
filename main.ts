@@ -3,14 +3,18 @@
 // screenshots/ beside itself into the output directory, then writes dossier.json using the kit's
 // vendored make.fun library, so the dossier on disk is the one the gate would rebuild.
 //
-// The final round's entry is still Tideforge, but its voxel sandbox is deeper: three ore tiers
-// (Emberstone, Deepglass, Coldfire) with two craftable picks (Sunstone, Deepglass), a cheap Stepstone
-// platform block, a sea-proof Tidewall and a Beacon Platform that steadies the Beacon, a second cave
-// layer with four named landmarks, amber glints beside buried Sunshards, and a HUD with a minimap and
-// a three-line objective tracker beside its always-open, cost-and-count forge. The crafting table and
-// the ore ladder now live in their own modules (game/src/crafting.js and game/src/ores.js), so the
-// dossier's source outline names them. The dossier text is built from game/ itself, so this preamble
-// documents what the source contains rather than adding metadata the gate cannot read.
+// This fix round keeps Tideforge but tightens it from playtesting. The Anchor is bound to Q (A is
+// strafe-left only), the HUD's minimap, forge and controls panels are compact (about 76% of their
+// old size, leaving the island the screen), and the sun no longer washes out block faces. The block
+// set is deliberately small: thirteen materials, a five-block hotbar plus the charm and two picks
+// (eight slots), with Leafpuff cut as decoration and Tidewall merged into Stepstone. Every tenth
+// block mined banks a Shield (two stored at most) that spends itself on one sea-fall and washes the
+// player up on the island top instead of ending the run. The two picks are the star ladder: the
+// forge says "breaks 2.2x faster" and "breaks 3.7x faster", and the hotbar chips repeat it. The
+// crafting table and the ore ladder live in their own modules (game/src/crafting.js and
+// game/src/ores.js), so the dossier's source outline names them. The dossier text is built from
+// game/ itself, so this preamble documents what the source contains rather than adding metadata the
+// gate cannot read.
 //
 //   node serve.ts                       play at http://localhost:8080
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
@@ -70,6 +74,15 @@ for (const file of gameFiles) gameBytes += statSync(file).size;
 if (gameFiles.length > 993) throw new Error(`game/ has ${gameFiles.length} entries, over the gate's 993`);
 if (gameBytes > 50331648) throw new Error(`game/ is ${gameBytes} bytes, over the gate's 48 MiB`);
 
+// The FIX 4 rules must still be in the page and the HUD: the Q binding, the compact panels' Shield
+// readout, and no stale "tap A" copy. A missing line is a refusal here, not a surprise at the gate.
+for (const [needle, why] of [
+  ['shield-line', 'the Shield HUD'],
+  ['tap Q', 'the Q Anchor help copy'],
+] as Array<[string, string]>) {
+  if (!page.includes(needle)) throw new Error(`game/index.html is missing ${needle}: ${why} is incomplete`);
+}
+
 // The game's difficulty ladder must still be in the source the dossier is built from: stages are the
 // core of this round's entry, so a missing table is a refusal, not a surprise on the leaderboard.
 const blocksSource = readFileSync(join(gameSource, 'src', 'blocks.js'), 'utf8');
@@ -79,7 +92,7 @@ if (!/export function stagePlan\(/.test(blocksSource)) {
 // The round's mining and building ladder must be present too: the three ore tiers, the two structures
 // and the break speeds are what the dossier's source outline now documents. The recipes and the ore
 // gates moved into their own modules, so those files are read and checked by name.
-for (const symbol of ['EMBERSTONE', 'DEEPGLASS', 'COLDFIRE', 'TIDEWALL', 'PLATFORM', 'export function breakTime']) {
+for (const symbol of ['EMBERSTONE', 'DEEPGLASS', 'COLDFIRE', 'STEPSTONE', 'PLATFORM', 'export function breakTime']) {
   if (!blocksSource.includes(symbol)) {
     throw new Error(`game/src/blocks.js is missing ${symbol}: the mining/building ladder is incomplete`);
   }
@@ -87,7 +100,7 @@ for (const symbol of ['EMBERSTONE', 'DEEPGLASS', 'COLDFIRE', 'TIDEWALL', 'PLATFO
 const craftingPath = join(gameSource, 'src', 'crafting.js');
 const oresPath = join(gameSource, 'src', 'ores.js');
 for (const [file, needed] of [
-  [craftingPath, ['export const RECIPES', 'export function forge', "id: 'deepglass'", "id: 'tidewall'", "id: 'platform'"]],
+  [craftingPath, ['export const RECIPES', 'export function forge', "id: 'anchor'", "key: 'Q'", "id: 'deepglass'", "id: 'platform'"]],
   [oresPath, ['export const ORES', 'COLDFIRE', 'export function canMineWith', 'export function oreGateHint']],
 ] as Array<[string, string[]]>) {
   if (!existsSync(file)) throw new Error(`${file} is missing: the final round's modules are incomplete`);
@@ -128,7 +141,7 @@ for (const name of shotNames) {
   // A blank or broken frame is small; a real still of this game is not.
   // A real painted frame of this game is far heavier than a blank or broken capture. The bound is
   // raised from the earlier 20 KiB because the final round added a dense HUD over a busy island.
-  if (bytes < 45000) throw new Error(`screenshots/${name} is only ${bytes} bytes: that is not a painted frame`);
+  if (bytes < 60000) throw new Error(`screenshots/${name} is only ${bytes} bytes: that is not a painted frame`);
 }
 
 /** The pixel size of a JPEG or PNG, read from its header, or null for anything else. */
@@ -186,6 +199,13 @@ for (const name of shotNames) {
   if (long < 1200 || short < 480 || short > 900) {
     throw new Error(`screenshots/${name} is ${dimensions.width}x${dimensions.height}: not a 1280-long capture with a 480-900 short side`);
   }
+  // Tightened after this session's re-shoot: a still must now be exactly the size shots.json
+  // declares, not merely inside the gate's loose bounds. A 1024-wide frame can no longer slip in.
+  const declared = String(shotPlan.find((scene) => scene.name === name)?.size ?? '').split('x').map(Number);
+  if (declared.length === 2 && Number.isFinite(declared[0]) && Number.isFinite(declared[1])
+    && (dimensions.width !== declared[0] || dimensions.height !== declared[1])) {
+    throw new Error(`screenshots/${name} is ${dimensions.width}x${dimensions.height}, but shots.json declares ${declared[0]}x${declared[1]}`);
+  }
   const digest = createHash('sha256').update(bytes).digest('hex');
   shotHashes.set(name, digest);
   const twin = shotDigests.get(digest);
@@ -221,8 +241,9 @@ writeFileSync(join(outputDir, 'dossier.json'), dossier);
 console.log(`wrote ${join(outputDir, 'dossier.json')} (${dossier.byteLength} bytes)`);
 console.log(`game/: ${gameFiles.length} files, ${(gameBytes / 1024).toFixed(0)} KiB, index.html ${indexBytes} bytes`);
 console.log(`stages: ${shotPlan.map((scene) => `${scene.name} → stage ${scene.stage}`).join(', ')}`);
-console.log('mining: Emberstone, Deepglass (C) and Coldfire (G) · building: Stepstone (V), Tidewall (B), Beacon Platform (N)');
-console.log('modules: crafting.js (recipes/forge) · ores.js (tiers/gates) · HUD: minimap + objective tracker');
+console.log('mining: Emberstone, Deepglass (C 2.2x) and Coldfire (G 3.7x) · building: Stepstone (V), Beacon Platform (N), Anchor (Q)');
+console.log('hotbar: 8 slots (5 blocks + charm + 2 picks) · Shield: 10 mined = +1, max 2, one sea-fall saved');
+console.log('modules: crafting.js (recipes/forge) · ores.js (tiers/gates) · HUD: compact minimap + tracker');
 console.log(`hand-in: game/ and ${shotNames.length} screenshots (${shotNames.join(', ')})`);
 console.log(`cover: ${shotNames[0]}`);
 for (const name of shotNames) {

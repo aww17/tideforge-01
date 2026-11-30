@@ -230,11 +230,18 @@ export function createAudio() {
       noise(0.06, 900 + level * 700, 0.12 + level * 0.03, 'bandpass');
       if (level > 0) tone(220 * (1 + level * 0.5), 0.07, { type: 'triangle', gain: 0.04, slideTo: 180 });
     },
-    /** A Tidewall set into place: a wet, solid thunk, distinct from Sunstone's spark. */
-    wallSet() {
-      noise(0.16, 360, 0.32, 'lowpass');
-      tone(98, 0.2, { type: 'triangle', gain: 0.2, slideTo: 74 });
-      noise(0.12, 1500, 0.1, 'bandpass', 0.03);
+    /** A Shield earned: two clean, rising notes, the collection reward's own sound. */
+    shieldGain() {
+      tone(659.25, 0.28, { type: 'sine', gain: 0.16, slideTo: 783.99 });
+      tone(1046.5, 0.5, { type: 'sine', gain: 0.1, delay: 0.09 });
+      noise(0.18, 2400, 0.12, 'bandpass', 0.02);
+    },
+    /** The Shield spends itself on a sea-fall: a bright crack, then a low wash-up. */
+    shieldBreak() {
+      noise(0.5, 1400, 0.4, 'highpass');
+      tone(1318.5, 0.22, { type: 'square', gain: 0.12, slideTo: 392 });
+      tone(98, 0.7, { type: 'sine', gain: 0.28, slideTo: 60, delay: 0.08 });
+      noise(0.8, 320, 0.3, 'lowpass', 0.12);
     },
     /** A Beacon Platform set: a warm chime under the thunk, because it is a structure, not a wall. */
     platformSet() {

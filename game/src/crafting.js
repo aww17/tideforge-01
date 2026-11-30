@@ -2,16 +2,18 @@
 // says and the sound it makes live here, so the rules, the always-open forge panel, the hotbar and the
 // checks cannot drift apart. `game.js` owns the inventory and the run; this module owns the trade.
 //
-// The eight recipes, and why each exists:
+// The seven recipes, and why each exists:
 //
 //   Z Sunstone x2      3 Cragstone + 1 Loam        the only block the tide cannot take
 //   X Tide Charm       4 Loam + 2 Cloudwood        stops the clock for the stage's charm time
-//   A Anchor           2 Cragstone + 2 Loam        spares one whole column for one rise
-//   C Sunstone Pick    1 Sunstone + 2 Cloudwood    tier 1: faster, deeper, Deepglass yields
-//   V Stepstone x6     2 Cragstone                 the cheap platform a climb is built from
-//   G Deepglass Pick   2 Deepglass + 1 Sunstone    tier 2: fastest swing, longest reach, Coldfire
-//   B Tidewall x8      2 Cragstone + 1 Loam        cheap wall blocks the sea cannot melt
+//   Q Anchor           2 Cragstone + 2 Loam        spares one whole column for one rise
+//   C Sunstone Pick    1 Sunstone + 2 Cloudwood    tier 1: breaks 2.2x faster, Deepglass yields
+//   V Stepstone x6     2 Cragstone + 1 Emberstone  the one cheap builder (Tidewall merged in)
+//   G Deepglass Pick   2 Deepglass + 1 Sunstone    tier 2: breaks 3.7x faster, Coldfire yields
 //   N Beacon Platform  2 Sunstone + 1 Coldfire     a flat pad that steadies the Beacon's shield
+//
+// The two picks are the star of the ladder, so their rows state the break-speed gain in plain
+// words rather than only naming the ore they unlock.
 //
 // A tool is permanent and is never traded twice: `forge` refuses a second copy of a pick the run
 // already carries, and says so. Everything else stacks in the inventory.
@@ -22,11 +24,14 @@ import { COLDFIRE, DEEPGLASS, TOOL_TIERS, toolTierOf } from './ores.js';
 const CRAG = 3;
 const LOAM = 2;
 const WOOD = 5;
+const EMBER = 10;
 const SUNSTONE = 7;
 const ANCHOR = 9;
 const STEPSTONE = 12;
-const TIDEWALL = 13;
 const PLATFORM = 14;
+
+/** The break-speed gain of a pick tier, as the forge panel says it: "2.2x". */
+const speedGain = (tier) => `${(1 / TOOL_TIERS[tier].breakScale).toFixed(1)}x`;
 
 /**
  * Every recipe, in the forge panel's order: the two oldest first, then the mining and building tools
@@ -56,7 +61,7 @@ export const RECIPES = [
   },
   {
     id: 'anchor',
-    key: 'A',
+    key: 'Q',
     name: 'Anchor',
     blurb: 'holds one column for a rise',
     cost: [[CRAG, 2], [LOAM, 2]],
@@ -68,7 +73,7 @@ export const RECIPES = [
     id: 'pick',
     key: 'C',
     name: 'Sunstone Pick',
-    blurb: 'mines faster \u00b7 required for Deepglass',
+    blurb: `breaks ${speedGain(1)} faster \u00b7 required for Deepglass`,
     cost: [[SUNSTONE, 1], [WOOD, 2]],
     gives: { toolTier: 1 },
     sound: 'pickForged',
@@ -78,8 +83,8 @@ export const RECIPES = [
     id: 'stepstone',
     key: 'V',
     name: 'Stepstone \u00d76',
-    blurb: 'cheap platform block',
-    cost: [[CRAG, 2]],
+    blurb: 'cheap build \u00b7 hardens to Sunstone',
+    cost: [[CRAG, 2], [EMBER, 1]],
     gives: { type: STEPSTONE, count: 6 },
     sound: 'forgeClang',
     say: 'Forged Stepstone \u00d76',
@@ -88,27 +93,17 @@ export const RECIPES = [
     id: 'deepglass',
     key: 'G',
     name: 'Deepglass Pick',
-    blurb: 'fastest swing \u00b7 required for Coldfire',
+    blurb: `breaks ${speedGain(2)} faster \u00b7 required for Coldfire`,
     cost: [[DEEPGLASS, 2], [SUNSTONE, 1]],
     gives: { toolTier: 2 },
     sound: 'deepglassPickForged',
     say: 'Forged the Deepglass Pick \u2014 the violet Coldfire core will yield',
   },
   {
-    id: 'tidewall',
-    key: 'B',
-    name: 'Tidewall \u00d78',
-    blurb: 'cheap wall the sea cannot melt',
-    cost: [[CRAG, 2], [LOAM, 1]],
-    gives: { type: TIDEWALL, count: 8 },
-    sound: 'forgeClang',
-    say: 'Forged Tidewall \u00d78',
-  },
-  {
     id: 'platform',
     key: 'N',
     name: 'Beacon Platform',
-    blurb: 'steadies the Beacon shield',
+    blurb: 'counts triple for the Beacon shield',
     cost: [[SUNSTONE, 2], [COLDFIRE, 1]],
     gives: { type: PLATFORM, count: 2 },
     sound: 'platformForged',
@@ -230,7 +225,7 @@ export function forge(id, ctx) {
     selectType(type);
     sound(recipe.sound);
     const slot = PLACEABLE.indexOf(type);
-    const key = slot >= 0 ? (slot === 9 ? '0' : String(slot + 1)) : null;
+    const key = slot >= 0 ? String(slot + 1) : null;
     const message = key
       ? `${recipe.say} \u2014 ${key} to place it`
       : `${recipe.say} \u2014 scroll the hotbar to it`;

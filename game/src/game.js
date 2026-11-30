@@ -2,12 +2,13 @@
 // number the HUD reads, and it is the only place that decides when a run is won or lost.
 //
 // The loop it enforces:
-//   mine  break Meadow, Loam, Cragstone, Cloudwood, Leafpuff
+//   mine  break Meadow, Loam, Cragstone, Cloudwood and the three ores
 //   dive  break down to the low rock for the buried Sunshards, before the tide's layer reaches them
 //   craft Z forges Sunstone from Cragstone and Loam, X forges a Tide Charm that holds the clock,
-//         a tapped A forges an Anchor that holds a whole column for one rise, C forges the Sunstone
-//         Pick (faster mining, longer reach, and the only way through Deepglass), and V turns two
-//         Cragstone into six Stepstone, the cheap platform block a tower is built out of
+//         Q forges an Anchor that holds a whole column for one rise, C forges the Sunstone Pick
+//         (breaks 2.2x faster, longer reach, and the only way through Deepglass), G forges the
+//         Deepglass Pick, and V turns two Cragstone into six Stepstone, the one cheap builder a
+//         tower is built out of
 //   build F stacks the selected block under your feet, so a climb is a key held, not a puzzle
 //   survive the sea climbs one layer per beat and drowns what it finds; Sunstone stands, anchors
 //           hold a column once, and every third rise is a raging double wave
@@ -17,6 +18,10 @@
 //           drowned on the way to the Beacon also pays a bonus and a free Tide Charm
 //   lose    going under, losing the Beacon to the surge, or drowning so many shards that the stage
 //           can no longer be finished, ends the whole run
+//
+// It also owns the collection Shield: every tenth block mined banks one (two stored at most), and a
+// stored Shield spends itself to turn one sea-fall into a wash-up on the island top instead of a
+// lost run. The HUD only reports the count; the rule lives here.
 //
 // It also owns the two search aids the HUD shows: a live, distance-only readout of the nearest living
 // Sunshard (updated every frame, never a bearing), and a preview of the layer the sea takes next.
@@ -39,7 +44,6 @@ import {
   STEPSTONE,
   SUNSHARD,
   SUNSTONE,
-  TIDEWALL,
   breakTime,
   hardenedType,
   hintBand,
@@ -66,6 +70,7 @@ import {
   pickVoxel,
   playerFits,
   respawn,
+  respawnOnIslandTop,
   startSwing,
   stepPlayer,
   toolReach,
@@ -80,14 +85,18 @@ export const MODE_LOST = 'lost';
 
 /** What a fresh run starts with, keyed by block id. Sunstone is earned, never given. */
 const STARTING_BLOCKS = {
-  1: 24,
-  2: 20,
-  3: 16,
-  5: 12,
-  6: 8,
-  7: 0,
+  1: 24, // Meadow: the free starter stack
+  2: 20, // Loam: forge material
+  3: 16, // Cragstone: forge material
+  5: 12, // Cloudwood: forge material
+  7: 0,  // Sunstone: mined or forged, never given
+  [EMBERSTONE]: 6, // the warm ore: a Stepstone batch is forgeable from the first frame
   [STEPSTONE]: 20,
 };
+
+/** Every this many blocks mined banks one Shield, up to the stored cap. */
+const SHIELD_EVERY = 10;
+const SHIELD_MAX = 2;
 
 /** The bare-handed fallback when a material's own hardness is missing from the block table. */
 const BREAK_FALLBACK = 0.2;
@@ -183,6 +192,11 @@ export function createGame({ world, render, audio, hud }) {
     // --- anchors and the surge ---------------------------------------------------------------
     anchors: 0, // forged and not yet placed
     anchorsPlaced: 0, // armed in the rock and not yet spent
+    // --- the collection Shield: mining pays it, a sea-fall spends it -------------------------
+    shields: 0,
+    shieldMax: SHIELD_MAX,
+    shieldsEarned: 0,
+    shieldsSpent: 0,
     drowned: 0, // every Sunshard the sea took this stage
     drownedBeforeBeacon: 0, // the ones lost while the set was still being gathered
     bonusScore: 0, // surfaced shards and other windfalls
@@ -240,9 +254,6 @@ export function createGame({ world, render, audio, hud }) {
     },
     onBonusShard() {
       toast('A bonus Sunshard surfaced — grab it', 'good');
-    },
-    onWallHold(count) {
-      toast(`${count} Tidewall${count === 1 ? '' : 's'} shrugged off the rise`, 'good');
     },
     onAnchorHold(count) {
       run.anchorsPlaced = Math.max(0, run.anchorsPlaced - count);
@@ -360,7 +371,7 @@ export function createGame({ world, render, audio, hud }) {
         + Math.max(0, islandLifetime() - run.elapsed) + run.streakBonus + run.bonusScore,
       );
     run.anchors = inventory[ANCHOR] ?? 0;
-    run.structures = run.walls + run.platforms + (run.stepsBuilt ?? 0);
+    run.structures = run.platforms + (run.stepsBuilt ?? 0);
     // The minimap reads the walker's column and the tide; it never reads the shard list.
     run.playerX = player.x;
     run.playerZ = player.z;
@@ -419,9 +430,11 @@ export function createGame({ world, render, audio, hud }) {
     run.toolTier = 0;
     run.toolName = 'Bare Hands';
     run.structures = 0;
-    run.walls = 0;
     run.platforms = 0;
     run.stepsBuilt = 0;
+    run.shields = 0;
+    run.shieldsEarned = 0;
+    run.shieldsSpent = 0;
     run.tracker = { goal: '', step: '', left: '' };
     run.landmarksFound = [];
     run.anchors = 0;
@@ -556,6 +569,14 @@ export function createGame({ world, render, audio, hud }) {
     if (tier >= 3) render.spawnOreFlash(hit.x, hit.y, hit.z, def.top, tier);
     run.blocksMined += 1;
     run.tutorial.mined = true;
+    // The collection reward: every tenth block mined banks a Shield, two stored at most. Mining
+    // past the cap is not wasted: the next tenth after a shield is spent pays again.
+    if (run.blocksMined % SHIELD_EVERY === 0 && run.shields < SHIELD_MAX) {
+      run.shields += 1;
+      run.shieldsEarned += 1;
+      audio.shieldGain();
+      toast(`Shield earned — ${run.shields} / ${SHIELD_MAX} stored. It absorbs one sea-fall.`, 'good');
+    }
 
     if (type === SUNSHARD) {
       const shard = world.shards.find(
@@ -607,12 +628,9 @@ export function createGame({ world, render, audio, hud }) {
     world.set(x, y, z, placed);
     inventory[type] -= 1;
     run.blocksPlaced += 1;
-    // The building round's three structures: a wall the sea ignores, a pad that steadies the
-    // Beacon, and the stairs a climb is made of. Each is a number on the HUD from this frame on.
-    if (type === TIDEWALL) {
-      run.walls += 1;
-      audio.wallSet();
-    } else if (type === PLATFORM) {
+    // The ripening structures: a pad that steadies the Beacon and the steps a climb is made of.
+    // Each is a number on the HUD from this frame on.
+    if (type === PLATFORM) {
       run.platforms += 1;
       audio.platformSet();
       render.spawnHardenFlash(x, y, z);
@@ -681,8 +699,7 @@ export function createGame({ world, render, audio, hud }) {
     world.set(cx, cy, cz, placed);
     inventory[type] -= 1;
     run.blocksPlaced += 1;
-    if (type === TIDEWALL) run.walls += 1;
-    else if (type === PLATFORM) run.platforms += 1;
+    if (type === PLATFORM) run.platforms += 1;
     else if (type === STEPSTONE) run.stepsBuilt += 1;
     if (placed === ANCHOR) run.anchorsPlaced += 1;
     player.y = cy + 1.02;
@@ -891,6 +908,8 @@ export function createGame({ world, render, audio, hud }) {
     stepPlayer(world, player, dt, controls.move, controls.jump, !!controls.sprint);
     advanceSwing(player, dt);
     render.setSwing(player.swing);
+    // The Shield ring follows the body every frame; the count itself lives in the run.
+    render.setShield(player.x, player.y, player.z, run.shields > 0);
     run.elapsed += dt;
     tide.update(dt);
 
@@ -971,8 +990,20 @@ export function createGame({ world, render, audio, hud }) {
 
     if (run.mode === MODE_PLAY) {
       if (player.y < drowningLine()) {
-        audio.splash();
-        finish(MODE_LOST, 'The sea closed over you. Build and dig above the waterline.');
+        if (run.shields > 0) {
+          // A stored Shield buys one wash-up: it breaks with a flash and a sound, and the walker
+          // is put back on the highest dry column instead of the stage ending.
+          run.shields -= 1;
+          run.shieldsSpent += 1;
+          audio.shieldBreak();
+          render.spawnShieldFlash(player.x, player.y + 0.9, player.z);
+          render.addShake(0.55);
+          const spot = respawnOnIslandTop(world, player, tide.state.height + 1.4);
+          toast(`Shield broke — washed up at ${Math.round(spot.x)}, ${Math.round(spot.z)} (${run.shields} left)`, 'danger');
+        } else {
+          audio.splash();
+          finish(MODE_LOST, 'The sea closed over you. Build and dig above the waterline.');
+        }
       } else if (world.aliveShards() + run.shards < run.shardGoal) {
         finish(MODE_LOST, 'The tide drowned the last Sunshards. Nothing can light the Beacon now.');
       }

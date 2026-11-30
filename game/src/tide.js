@@ -19,7 +19,7 @@
 // tide never decides that itself, it only reads `setBeat`, so a stage's clock and its rules change
 // together.
 
-import { AIR, ANCHOR, DROWNED, SUNSHARD, TIDEWALL, tideProof } from './blocks.js';
+import { AIR, ANCHOR, DROWNED, SUNSHARD, tideProof } from './blocks.js';
 
 export const TIDE_INTERVAL = 45;
 export const TIDE_NOTICE = 10;
@@ -45,10 +45,6 @@ export function createTide(world, render, audio, hooks = {}) {
     swellPlayed: false,
     melted: 0,
     drowned: 0,
-    // Tidewall is the cheap block the sea simply cannot melt: counting the walls a rise passed over
-    // is what lets the HUD say the new wall did its job.
-    wallsHeld: 0,
-    wallsHeldTotal: 0,
     // The size of the last layer the sea took: the HUD's tide readout and the swell share this.
     lastMelted: 0,
     // The current stage's beat, in seconds per layer. The game sets it when a stage begins.
@@ -100,18 +96,11 @@ export function createTide(world, render, audio, hooks = {}) {
     if (held.size > 0) render.markDirty();
 
     const doomed = [];
-    let wallsHeld = 0;
     world.layer(layer, (x, y, z, type) => {
       if (held.has(`${x},${z}`)) return;
-      if (tideProof(type)) {
-        if (type === TIDEWALL) wallsHeld += 1;
-        return;
-      }
+      if (tideProof(type)) return;
       doomed.push([x, y, z, type]);
     });
-    state.wallsHeld = wallsHeld;
-    state.wallsHeldTotal += wallsHeld;
-    if (wallsHeld > 0 && hooks.onWallHold) hooks.onWallHold(wallsHeld, layer);
 
     let drowned = 0;
     for (let i = 0; i < doomed.length; i += 1) {
@@ -194,8 +183,6 @@ export function createTide(world, render, audio, hooks = {}) {
     state.swellPlayed = false;
     state.melted = 0;
     state.drowned = 0;
-    state.wallsHeld = 0;
-    state.wallsHeldTotal = 0;
     state.lastMelted = 0;
     state.rises = 0;
     state.ragingSoon = false;

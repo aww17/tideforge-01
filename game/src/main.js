@@ -57,6 +57,9 @@ function runShot(name) {
     safeLine: game.run.safeLine,
     tracker: game.run.tracker ? game.run.tracker.goal : null,
     minimap: !!document.getElementById('minimap-canvas'),
+    // The fix round: a re-shoot can prove the Shield readout and the Q binding are in the frame.
+    shields: game.run.shields ?? 0,
+    anchorKey: document.querySelector('.recipe[data-id="anchor"] .key')?.textContent ?? null,
   };
   let painted = 0;
   function paint() {

@@ -10,7 +10,7 @@
 //   Coldfire    tier 4  violet       the core, lowest rows needs the Deepglass Pick
 //
 // Each row also carries the forge it feeds. An ore that is only scenery is a missed chance: these
-// three are the ingredients of the Tidewall, both picks and the Beacon Platform.
+// three feed the cheap Stepstone, both picks and the Beacon Platform, so every ore has one job.
 
 export const EMBERSTONE = 10;
 export const DEEPGLASS = 11;
@@ -65,8 +65,8 @@ export const ORES = [
     top: 0xd8733f,
     side: 0xb4552e,
     bottom: 0x8a3d20,
-    blurb: 'the warm band in the middle rock',
-    forgeUses: ['tidewall'],
+    blurb: 'the warm band in the middle rock; feeds Stepstone',
+    forgeUses: ['stepstone'],
   },
   {
     id: DEEPGLASS,
@@ -82,7 +82,7 @@ export const ORES = [
     top: 0x8fe0f0,
     side: 0x47a9cd,
     bottom: 0x236f92,
-    blurb: 'the cold glass lining the deepest floors',
+    blurb: 'the cold glass lining the deepest floors; feeds both picks',
     forgeUses: ['pick', 'deepglass'],
   },
   {
@@ -154,6 +154,16 @@ export function reachFor(tool) {
 /** What a break time is multiplied by for the equipped tier. */
 export function breakScaleFor(tool) {
   return toolInfo(tool).breakScale;
+}
+
+/** How many times faster the equipped pick breaks a block than bare hands. */
+export function breakSpeedGain(tool) {
+  return 1 / breakScaleFor(tool);
+}
+
+/** The same gain, worded for a chip or a recipe row: "2.2x". */
+export function breakSpeedLabel(tool) {
+  return `${breakSpeedGain(tool).toFixed(1)}x`;
 }
 
 /** Whether the equipped tool cuts this block at all. */

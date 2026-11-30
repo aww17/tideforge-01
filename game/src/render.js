@@ -17,7 +17,7 @@
 // Sunstone Pick viewmodel in the player's hand, and a hardening flash when a placed block snaps into
 // Sunstone. The sky also warms toward dusk as the sea climbs, so the tide reads on the horizon too.
 
-import { AIR, BLOCK_TYPES, LEAFPUFF, SUNSHARD, SUNSTONE } from './blocks.js';
+import { AIR, BLOCK_TYPES, SUNSHARD, SUNSTONE } from './blocks.js';
 import { MAX_Y, SEA_LEVEL, SIZE } from './world.js';
 
 const SKY_TOP = 0x2a4877;
@@ -96,9 +96,11 @@ export function createRender(canvas, world) {
   );
   scene.add(sky);
 
-  scene.add(new THREE.HemisphereLight(0xc4e2ff, 0x7a5a3e, 0.32));
-  scene.add(new THREE.AmbientLight(0xffd9bd, 0.1));
-  const sun = new THREE.DirectionalLight(0xffe6bb, 0.55);
+  // The glare was washing out block faces turned toward the sun, so the direct light is a warm fill
+  // rather than a spotlight: enough to read the faces, never enough to bleach them white.
+  scene.add(new THREE.HemisphereLight(0xc4e2ff, 0x7a5a3e, 0.24));
+  scene.add(new THREE.AmbientLight(0xffd9bd, 0.07));
+  const sun = new THREE.DirectionalLight(0xffe6bb, 0.4);
   sun.position.set(-20, 42, 28);
   scene.add(sun);
   // The camera carries the pick viewmodel, so it has to be part of the scene graph.
@@ -195,14 +197,14 @@ export function createRender(canvas, world) {
   let powered = false;
 
   // --- The next layer ---------------------------------------------------------------------------
-  // A thin amber sheet one layer above the waterline: the layer the next rise will take. It is a
-  // preview, not a hint at any shard's position; the dark band that appears above it is the story.
+  // A thin RED sheet one layer above the waterline: the layer the next rise will take. It used to be
+  // amber, the sun's own colour, and players read the rising danger line as sunlight. Red can never
+  // be confused with the sky, so the preview now says "this is the sea, and it is coming".
   const nextLayerMaterial = new THREE.MeshBasicMaterial({
-    color: 0xffb347,
+    color: 0xff2a1e,
     transparent: true,
-    opacity: 0.09,
+    opacity: 0.16,
     side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
   const nextLayerSheet = new THREE.Mesh(new THREE.PlaneGeometry(SIZE + 6, SIZE + 6), nextLayerMaterial);
@@ -232,15 +234,36 @@ export function createRender(canvas, world) {
   let surgeProgress = 0;
   let shake = 0;
 
+  // --- The collection Shield -------------------------------------------------------------------
+  // A faint ring at the walker's feet while a Shield is stored: a rule the body can see. It is
+  // cosmetic only; the game owns the count and the sea-fall rule.
+  const shieldRingMaterial = new THREE.MeshBasicMaterial({
+    color: 0x8ffff0,
+    transparent: true,
+    opacity: 0.34,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const shieldRing = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.8, 40), shieldRingMaterial);
+  shieldRing.rotation.x = -Math.PI / 2;
+  shieldRing.visible = false;
+  scene.add(shieldRing);
+  let shieldOn = false;
+
   // --- The island -------------------------------------------------------------------------------
   const meshes = new Map();
   for (let type = 1; type < BLOCK_TYPES.length; type += 1) {
     const def = BLOCK_TYPES[type];
+    // Ids are sparse (retired blocks leave a hole), so a gap is not a block and gets no mesh.
+    if (!def) continue;
+    // Emissive blocks light their own faces, which is what made a Sunstone tower glare when it was
+    // built toward the sun. The glow is scaled back so the block's colour and edges stay readable.
     const material = def.glow > 0
       ? new THREE.MeshLambertMaterial({
         vertexColors: true,
         emissive: new THREE.Color(def.side),
-        emissiveIntensity: def.glow,
+        emissiveIntensity: Math.min(0.45, def.glow * 0.68),
       })
       : new THREE.MeshLambertMaterial({ vertexColors: true });
     const mesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
@@ -722,17 +745,21 @@ export function createRender(canvas, world) {
     sky.material.uniforms.horizon.value.copy(skyHorizonBase).lerp(duskHorizon, dusk * 0.8);
     fogColor.copy(fogBase).lerp(duskFog, dusk * 0.7);
     sun.color.copy(sunBase).lerp(sunDusk, dusk);
-    sun.intensity = 0.55 + dusk * 0.2;
+    sun.intensity = 0.4 + dusk * 0.1;
 
     waterline.position.y = seaY + 0.06;
     sheetMaterial.opacity = 0.05 + (tideWarning ? 0.09 : 0.03)
       + (tideHeld ? 0.12 : 0)
       + Math.sin(seaTime * 2.2) * 0.015;
     crestMaterial.opacity = tideHeld ? 0.75 : tideWarning ? 0.7 : 0.34;
-    crestMaterial.color.setHex(tideHeld ? 0xffd27a : 0xa9ffee);
+    // The waterline crest stays water-coloured in every state: a held tide goes bright cyan, never
+    // amber, so the only warm-coloured line on the island is the sun.
+    crestMaterial.color.setHex(tideHeld ? 0xd8fffa : 0xa9ffee);
 
-    // The next-layer sheet breathes so it reads as a warning without competing with the clock.
-    nextLayerMaterial.opacity = 0.05 + (Math.sin(seaTime * 1.6) + 1) * 0.025;
+    // The next-layer sheet breathes red so it reads as danger without competing with the clock. It
+    // is painted, not added to the scene's light: red additive over a sunset still looked like sun,
+    // which is exactly the confusion this fix removes.
+    nextLayerMaterial.opacity = 0.13 + (Math.sin(seaTime * 1.6) + 1) * 0.035;
   }
 
   /**
@@ -833,6 +860,9 @@ export function createRender(canvas, world) {
       renderer.setClearColor(fogColor);
       sky.visible = true;
     }
+
+    // The shield ring breathes slowly, so it is noticed without becoming a second crosshair.
+    if (shieldOn) shieldRingMaterial.opacity = 0.26 + (Math.sin(elapsed * 2.6) + 1) * 0.1;
 
     beacon.position.y = BEACON.y + Math.sin(elapsed * 1.3) * 0.35;
     crystal.rotation.y = elapsed * 0.8;
@@ -952,6 +982,28 @@ export function createRender(canvas, world) {
     get crackAmount() {
       return crackAmount;
     },
+    /** Show the faint Shield ring at the walker's feet, and where the walker is. */
+    setShield(x, y, z, active) {
+      shieldOn = !!active;
+      shieldRing.visible = shieldOn;
+      shieldRing.position.set(x, y + 0.05, z);
+    },
+    /** The Shield breaking: a bright ring rushing out from the walker. */
+    spawnShieldFlash(x, y, z) {
+      const material = new THREE.MeshBasicMaterial({
+        color: 0xa8fff2,
+        transparent: true,
+        opacity: 0.8,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.4, 0.65, 36), material);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(x, y, z);
+      scene.add(ring);
+      flashes.push({ mesh: ring, age: 0, life: 0.6 });
+    },
     underwater,
     get seaLevel() {
       return seaY;
@@ -977,4 +1029,4 @@ export function createRender(canvas, world) {
 }
 
 export const MAX_HEIGHT = MAX_Y;
-export { LEAFPUFF, SUNSHARD, SUNSTONE };
+export { SUNSHARD, SUNSTONE };

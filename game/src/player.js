@@ -11,7 +11,7 @@
 // reach from the eye and the swing. A swing is a short state on the walker, advanced every frame and
 // read by the renderer, so a mine is a motion rather than a number going down.
 
-import { AIR } from './blocks.js';
+import { AIR, CLOUDWOOD } from './blocks.js';
 import { reachFor, toolInfo, toolTierOf } from './ores.js';
 
 export const PLAYER_HALF = 0.32;
@@ -100,6 +100,35 @@ export function respawn(player, spawn) {
   player.swing = 0;
   player.swingAge = 0;
   player.toolName = 'Bare Hands';
+}
+
+/**
+ * Wash a shielded walker up on the island instead of ending the run. The highest solid column wins
+ * (tree trunks are skipped so the body does not land in a canopy), and `minY` keeps the body above
+ * the waterline even if the sea has climbed over the last dry column. Returns the spot used.
+ */
+export function respawnOnIslandTop(world, player, minY = 0) {
+  let best = null;
+  for (let x = 0; x < world.size; x += 1) {
+    for (let z = 0; z < world.size; z += 1) {
+      const top = world.topAt(x, z);
+      if (top < 0) continue;
+      if (world.get(x, top, z) === CLOUDWOOD) continue;
+      if (!best || top > best.top) best = { x, z, top };
+    }
+  }
+  if (!best) {
+    respawn(player, world.spawn);
+    return { x: world.spawn.x, y: world.spawn.y, z: world.spawn.z };
+  }
+  const spot = {
+    x: best.x + 0.5,
+    y: Math.max(best.top + 1.02, minY),
+    z: best.z + 0.5,
+    yaw: player.yaw,
+  };
+  respawn(player, spot);
+  return { x: spot.x, y: spot.y, z: spot.z };
 }
 
 /** Whether the player's box, placed at (x, y, z), overlaps any solid cell. */

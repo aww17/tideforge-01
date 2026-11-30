@@ -102,9 +102,10 @@ const server = createServer((request, response) => {
       game: gameRoot,
       files: gameFileCount,
       started: startedAt,
-      // The building round's two new modules are named here, so a check can prove which checkout
+      // The modules this fix round touched are named here, so a check can prove which checkout
       // answered: a stale server on a neighbouring port reports an older source stamp.
-      modules: ['ores.js', 'crafting.js', 'world.js', 'hud.js'],
+      modules: ['ores.js', 'crafting.js', 'world.js', 'hud.js', 'input.js', 'render.js'],
+      features: ['q-anchor', 'compact-hud', 'shield'],
       newestSource: newestSource(),
     });
     response.writeHead(200, {

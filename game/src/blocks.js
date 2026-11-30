@@ -1,12 +1,17 @@
-// The fifteen materials Tideforge is made of. There are no textures: every block carries a top, side
-// and bottom colour, painted into the mesh as vertex colours, so a block reads as lit from above
-// without a single image file. Sunshard, Sunstone and the three ores carry their own emissive glow.
+// The thirteen materials Tideforge is made of. There are no textures: every block carries a top,
+// side and bottom colour, painted into the mesh as vertex colours, so a block reads as lit from
+// above without a single image file. Sunshard, Sunstone and the three ores carry their own emissive
+// glow.
 //
 // Mining is a tier ladder now, not a single tool: every block has a hardness, a tool scales the break
 // time down, and the two deep ores refuse a weaker tool outright (the gate itself lives in ores.js,
-// so the ore table and the gate cannot disagree). Stepstone is the cheap platform a climb is built
-// from; Tidewall is the cheap wall the sea cannot melt; a Beacon Platform is a Sunstone pad that
-// counts extra toward the Beacon's shield.
+// so the ore table and the gate cannot disagree).
+//
+// The build set is deliberately small, and every entry has one job the HUD can say in a few words.
+// Leafpuff was cut as decoration, and Tidewall was merged into Stepstone: both were cheap builders
+// that did the same work, so there is now one cheap platform (Stepstone), one permanent material
+// (Sunstone), one column brace (Anchor) and one Beacon pad (Platform). Soil, wood and ore are forge
+// materials, not hotbar clutter: their counts live in the forge panel where they are spent.
 //
 // Three of them behave differently from the rest:
 //   Sunstone  the only block the tide cannot take. Any block you place above the waterline hardens
@@ -34,14 +39,12 @@ export const LOAM = 2;
 export const CRAGSTONE = 3;
 export const SUNSHARD = 4;
 export const CLOUDWOOD = 5;
-export const LEAFPUFF = 6;
 export const SUNSTONE = 7;
 export const DROWNED = 8;
 export const ANCHOR = 9;
 export const STEPSTONE = 12;
-// The building round adds two blocks with different jobs: a cheap wall the tide ignores, and a
-// Sunstone pad that steadies the Beacon. The ore ids sit in ores.js and are re-exported above.
-export const TIDEWALL = 13;
+// The building round's one structure beyond Sunstone: a Sunstone pad that steadies the Beacon. The
+// ore ids sit in ores.js and are re-exported above; id 13 (the old Tidewall) is deliberately retired.
 export const PLATFORM = 14;
 
 /**
@@ -56,12 +59,10 @@ const PALETTE = [
   { id: CRAGSTONE, name: 'Cragstone', top: 0x9b9ea6, side: 0x808289, bottom: 0x6b6d74, glow: 0 },
   { id: SUNSHARD, name: 'Sunshard', top: 0xffc84f, side: 0xf0a024, bottom: 0xd4861a, glow: 0.85 },
   { id: CLOUDWOOD, name: 'Cloudwood', top: 0xece0c2, side: 0xd8c7a2, bottom: 0xbfae88, glow: 0 },
-  { id: LEAFPUFF, name: 'Leafpuff', top: 0x4ec9a4, side: 0x35a98a, bottom: 0x268870, glow: 0.06 },
   { id: SUNSTONE, name: 'Sunstone', top: 0xf7d070, side: 0xeab13d, bottom: 0xc9902a, glow: 0.4 },
   { id: DROWNED, name: 'Drowned Rock', top: 0x24505e, side: 0x1b4050, bottom: 0x142f3d, glow: 0 },
   { id: ANCHOR, name: 'Anchor', top: 0x8fa2a9, side: 0x5d7078, bottom: 0x3d4d56, glow: 0.14 },
-  { id: STEPSTONE, name: 'Stepstone', top: 0xcfc7b0, side: 0xb0a58b, bottom: 0x8b8069, glow: 0 },
-  { id: TIDEWALL, name: 'Tidewall', top: 0x7fb8b0, side: 0x5b928d, bottom: 0x3f6f6c, glow: 0.08 },
+  { id: STEPSTONE, name: 'Stepstone', short: 'Stepstone', top: 0xcfc7b0, side: 0xb0a58b, bottom: 0x8b8069, glow: 0 },
   { id: PLATFORM, name: 'Beacon Platform', short: 'Platform', top: 0xffe39a, side: 0xf3c352, bottom: 0xc79530, glow: 0.55 },
 ];
 
@@ -91,11 +92,9 @@ const HARDNESS = {
   [CRAGSTONE]: 0.2,
   [SUNSHARD]: 0.16,
   [CLOUDWOOD]: 0.15,
-  [LEAFPUFF]: 0.1,
   [SUNSTONE]: 0.26,
   [ANCHOR]: 0.22,
   [STEPSTONE]: 0.16,
-  [TIDEWALL]: 0.18,
   [PLATFORM]: 0.3,
 };
 for (const ore of ORES) HARDNESS[ore.id] = ore.hardness;
@@ -122,18 +121,22 @@ export function oreTier(type) {
 }
 
 /**
- * The hotbar, in order. The first ten are on the number row (0 selects the tenth); the last three
- * are reachable with the wheel. Tidewall and the Beacon Platform join the ore tiers here, so what
- * the forge makes is immediately placeable.
+ * The build hotbar, in order: five placeable blocks, each with one job. The number row picks them
+ * (1-5) and the wheel walks the whole hotbar. Soil, wood and ore are mined for the forge but are not
+ * placeable, which is what keeps the hotbar readable in one glance.
+ *
+ *   1 Meadow    the free starter stack that hardens into Sunstone above the waterline
+ *   2 Stepstone the cheap forged platform a tower is built from (the old Tidewall's job)
+ *   3 Sunstone  the permanent, tide-proof material
+ *   4 Anchor    holds one whole column for one rise
+ *   5 Platform  counts triple toward the Beacon's shield
  */
 export const PLACEABLE = [
-  MEADOW, LOAM, CRAGSTONE, CLOUDWOOD, LEAFPUFF,
-  STEPSTONE, TIDEWALL, EMBERSTONE, DEEPGLASS, COLDFIRE,
-  SUNSTONE, PLATFORM, ANCHOR,
+  MEADOW, STEPSTONE, SUNSTONE, ANCHOR, PLATFORM,
 ];
 
-/** The three blocks that count as a "structure" on the HUD: a platform, a wall, a wall of steps. */
-export const STRUCTURE_TYPES = new Set([STEPSTONE, TIDEWALL, PLATFORM, SUNSTONE]);
+/** The blocks that count as a "structure" on the HUD: steps, a pad, or a Sunstone cap. */
+export const STRUCTURE_TYPES = new Set([STEPSTONE, PLATFORM, SUNSTONE]);
 
 /** Stage 1's numbers. From stage 2 on, `stagePlan` is the source of truth. */
 export const SHARD_GOAL = 6;
@@ -176,21 +179,21 @@ export function blockName(type) {
 }
 
 /**
- * True for the blocks the tide leaves alone: Sunstone holds, Drowned Rock is already lost, Tidewall
- * is forged to shrug the sea off, and a Beacon Platform is Sunstone on a pad.
+ * True for the blocks the tide leaves alone: Sunstone holds, Drowned Rock is already lost, and a
+ * Beacon Platform is Sunstone on a pad.
  */
 export function tideProof(type) {
-  return type === SUNSTONE || type === DROWNED || type === TIDEWALL || type === PLATFORM;
+  return type === SUNSTONE || type === DROWNED || type === PLATFORM;
 }
 
 /**
  * What a block becomes when it is placed: above the current waterline it hardens into Sunstone,
  * which the tide cannot melt; at or below the waterline it stays what it was, and the next rise
- * will take it. Tidewall, Beacon Platform and Anchor are exceptions: all three are already
- * tide-proof, so hardening them would only trade their job for a block that merely survives.
+ * will take it. Beacon Platform and Anchor are exceptions: both are already tide-proof, so
+ * hardening them would only trade their job for a block that merely survives.
  */
 export function hardenedType(type, y, tideHeight) {
-  if (type === ANCHOR || type === TIDEWALL || type === PLATFORM) return type;
+  if (type === ANCHOR || type === PLATFORM) return type;
   return y > tideHeight ? SUNSTONE : type;
 }
 

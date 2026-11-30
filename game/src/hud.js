@@ -23,6 +23,7 @@ import {
   stageRules,
 } from './blocks.js';
 import { RECIPES, blurbFor, canAfford, costLabel, costWithCounts } from './crafting.js';
+import { breakSpeedLabel } from './ores.js';
 
 const hex = (value) => `#${value.toString(16).padStart(6, '0')}`;
 
@@ -31,6 +32,8 @@ export function createHud() {
     hud: document.getElementById('hud'),
     stageNumber: document.getElementById('stage-number'),
     shards: document.getElementById('shards'),
+    shieldLine: document.getElementById('shield-line'),
+    shieldCount: document.getElementById('shield-count'),
     goalLine: document.getElementById('goal-line'),
     risk: document.getElementById('risk'),
     shardHint: document.getElementById('shard-hint'),
@@ -100,14 +103,14 @@ export function createHud() {
   }
   syncPips(SHARD_GOAL);
 
-  // The six block slots; paint only ever updates their text and classes.
+  // The five build slots; paint only ever updates their text and classes.
   const slots = PLACEABLE.map((type, index) => {
     const def = BLOCK_TYPES[type];
     const node = document.createElement('span');
     node.className = 'slot';
     node.dataset.index = String(index);
-    // Ten slots now: 1-9 then 0 for the last (the Anchor).
-    const key = index === 9 ? '0' : String(index + 1);
+    // Five slots, keys 1-5: Meadow, Stepstone, Sunstone, Anchor, Beacon Platform.
+    const key = String(index + 1);
     node.innerHTML = '<span class="key">' + key + '</span>'
       + '<span class="swatch" style="--swatch:' + hex(def.side) + '"></span>'
       + '<span class="name">' + (def.short ?? def.name) + '</span>'
@@ -144,6 +147,10 @@ export function createHud() {
   const toolCount = toolSlot.querySelector('.count');
   const deepToolSlot = toolChip('G', 'Deepglass Pick', '#b077e0', 'deep');
   const deepToolCount = deepToolSlot.querySelector('.count');
+  // The picks are the star tools: their chips carry the break-speed gain, not a tick, so the
+  // ladder reads as "2.2x then 3.7x" at a glance.
+  toolCount.textContent = breakSpeedLabel(1);
+  deepToolCount.textContent = breakSpeedLabel(2);
 
   // The forge panel: one row per recipe, built once from the same table the rules use.
   const recipeRows = RECIPES.map((recipe) => {
@@ -396,19 +403,33 @@ export function createHud() {
     charmSlot.classList.toggle('ready', run.charms > 0);
     charmSlot.title = `Hold the tide for ${run.charmSeconds ?? CHARM_SECONDS} seconds`;
 
-    toolCount.textContent = run.hasPick ? '\u2713' : '\u2014';
+    // The gain stays printed even before the pick is owned: the empty chip dims it, so the ladder
+    // reads "2.2x then 3.7x" from the first frame instead of hiding the star tools behind a dash.
+    toolCount.textContent = breakSpeedLabel(1);
     toolSlot.classList.toggle('empty', !run.hasPick);
     toolSlot.classList.toggle('ready', !!run.hasPick);
     toolSlot.title = run.hasPick
-      ? 'Sunstone Pick equipped: faster mining, longer reach, Deepglass yields'
-      : 'Forge the Sunstone Pick: 1 Sunstone + 2 Cloudwood';
+      ? `Sunstone Pick equipped: breaks ${breakSpeedLabel(1)} faster, longer reach, Deepglass yields`
+      : 'Forge the Sunstone Pick: 1 Sunstone + 2 Cloudwood (breaks 2.2x faster)';
 
-    deepToolCount.textContent = run.hasDeepPick ? '\u2713' : '\u2014';
+    deepToolCount.textContent = breakSpeedLabel(2);
     deepToolSlot.classList.toggle('empty', !run.hasDeepPick);
     deepToolSlot.classList.toggle('ready', !!run.hasDeepPick);
     deepToolSlot.title = run.hasDeepPick
-      ? 'Deepglass Pick equipped: fastest swing, longest reach, Coldfire yields'
-      : 'Forge the Deepglass Pick: 2 Deepglass + 1 Sunstone';
+      ? `Deepglass Pick equipped: breaks ${breakSpeedLabel(2)} faster, longest reach, Coldfire yields`
+      : 'Forge the Deepglass Pick: 2 Deepglass + 1 Sunstone (breaks 3.7x faster)';
+
+    // The Shield: earned by mining, at most two stored. It is a rule, so the HUD only reports it.
+    if (el.shieldLine) {
+      const shields = run.shields ?? 0;
+      const max = run.shieldMax ?? 2;
+      el.shieldLine.classList.toggle('on', shields > 0);
+      el.shieldLine.classList.toggle('full', shields >= max);
+      if (el.shieldCount) el.shieldCount.textContent = `${shields} / ${max}`;
+      el.shieldLine.title = shields > 0
+        ? `${shields} Shield${shields === 1 ? '' : 's'} stored: one sea-fall each, then a respawn on the island top`
+        : 'Mine 10 blocks to earn a Shield (at most 2 stored)';
+    }
 
     // The forge is always open, and every row carries the cost AND the player's own count so a new
     // player can see exactly what is missing without pressing anything.

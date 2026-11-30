@@ -210,7 +210,10 @@ try {
       console.log(`  pick: tier ${parsed.toolTier ?? 1}${parsed.deepPick ? ' (Deepglass)' : ''}`
         + ` · tower ${parsed.tower ?? 0} m · ${parsed.structures ?? 0} built · safe line +${parsed.safeLine ?? 0}`);
     }
-    if (parsed) console.log(`  hud: minimap ${parsed.minimap ? 'on' : 'off'} · tracker "${parsed.tracker ?? '—'}"`);
+    if (parsed) console.log(`  hud: minimap ${parsed.minimap ? 'on' : 'off'} · tracker "${parsed.tracker ?? '—'}" · shield ${parsed.shields ?? 0}`);
+    // The fix round's key binding is part of the still's contract: a re-shoot that lost the Q row is
+    // a mistake worth printing, not a detail to discover at hand-in.
+    if (parsed && parsed.anchorKey !== 'Q') console.log('  warning: the forge panel is not showing Q for the Anchor');
     if (shot.stage && parsed && parsed.stage !== shot.stage) {
       console.log(`  warning: shots.json expects stage ${shot.stage}, the page staged ${parsed.stage}`);
     }

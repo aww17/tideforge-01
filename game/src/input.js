@@ -6,14 +6,14 @@
 // Breaking and placing are held, not tapped: a pit is dug by keeping the button down, which matters
 // when the tide is a minute away.
 //
-// A is both strafe-left and the Anchor's forge key, so the two are told apart by length: holding A
-// strafes, and a quick tap forges an Anchor (the recipe still has to be affordable, which the game
-// checks). WASD walking is unchanged. C forges the Sunstone Pick and V forges Stepstone; the
-// building round adds G for the Deepglass Pick, B for Tidewall and N for a Beacon Platform. All six
-// are one-shot keys like Z and X.
+// A is strafe-left and nothing else. The Anchor used to share it as a quick tap, which meant a
+// strafe could forge a block; the Anchor now has its own key, Q. WASD walking is unchanged. C
+// forges the Sunstone Pick and V forges Stepstone; G forges the Deepglass Pick and N a Beacon
+// Platform. All five are one-shot keys like Z and X.
 //
-// The hotbar is thirteen slots now. The number row selects the first ten (0 is the tenth), and the
-// wheel walks all thirteen, so every forged block is reachable without a menu.
+// The hotbar is eight slots: five build blocks (Meadow, Stepstone, Sunstone, Anchor, Platform),
+// the Tide Charm and the two picks. The number row selects the five blocks and the wheel walks all
+// eight, so every placeable is reachable without a menu and no slot is filler.
 
 const MOVE_KEYS = {
   forward: ['KeyW', 'ArrowUp'],
@@ -25,12 +25,11 @@ const MOVE_KEYS = {
   sprint: ['ShiftLeft', 'ShiftRight'],
 };
 
-// Thirteen block slots: the original six, then Tidewall and Stepstone, the three ores, Sunstone,
-// the Beacon Platform and the Anchor. Keys 1-9 pick the first nine; 0 picks the tenth (Coldfire);
-// the wheel walks all thirteen.
-const SLOT_COUNT = 13;
-/** A tap shorter than this forges an Anchor; a longer hold is a strafe. */
-const ANCHOR_TAP_MS = 200;
+// The eight hotbar slots: five build blocks, then the Tide Charm and the two pick chips. Keys 1-5
+// pick the blocks; the wheel walks all eight. The pick and charm chips are reads, not selects, so
+// the number row only needs to cover the block half.
+const BLOCK_SLOTS = 5;
+const SLOT_COUNT = 8;
 
 export function createInput(canvas) {
   const held = new Set();
@@ -48,7 +47,6 @@ export function createInput(canvas) {
   // Space is jump during play: the loop only reads this while a stage-clear card is up.
   let advanceQueued = false;
   let locked = false;
-  let aDownAt = 0;
 
   function on(target, type, handler, options) {
     target.addEventListener(type, handler, options);
@@ -74,33 +72,26 @@ export function createInput(canvas) {
     if (event.code === 'KeyC') craftQueued = 'pick';
     if (event.code === 'KeyV') craftQueued = 'stepstone';
     if (event.code === 'KeyG') craftQueued = 'deepglass';
-    if (event.code === 'KeyB') craftQueued = 'tidewall';
     if (event.code === 'KeyN') craftQueued = 'platform';
-    if (event.code === 'KeyA') aDownAt = performance.now();
+    // Q is the Anchor's own key. A is never read here: it is strafe-left and only strafe-left.
+    if (event.code === 'KeyQ') craftQueued = 'anchor';
     if (event.code === 'KeyT') charmQueued = true;
-    // Both rows of digits select a hotbar slot: a laptop's number row and a desk keyboard's pad.
-    // 0 is the tenth slot (the Anchor), so a full hotbar never needs the wheel.
-    const digit = /^(?:Digit|Numpad)([1-9]|0)$/.exec(event.code);
-    if (digit) {
-      currentSlot = digit[1] === '0' ? SLOT_COUNT - 1 : Number(digit[1]) - 1;
+    // Both rows of digits select one of the five build blocks: a laptop's number row and a desk
+    // keyboard's pad. 1 is Meadow, 5 is the Beacon Platform.
+    const digit = /^(?:Digit|Numpad)([1-9])$/.exec(event.code);
+    if (digit && Number(digit[1]) <= BLOCK_SLOTS) {
+      currentSlot = Number(digit[1]) - 1;
       slotQueued = currentSlot;
     }
   });
 
   on(window, 'keyup', (event) => {
     held.delete(event.code);
-    // A tap of A forges an Anchor; holding A was a strafe and is left alone.
-    if (event.code === 'KeyA' && aDownAt > 0) {
-      if (performance.now() - aDownAt <= ANCHOR_TAP_MS) craftQueued = 'anchor';
-      aDownAt = 0;
-    }
   });
 
   on(window, 'blur', () => {
     held.clear();
     advanceQueued = false;
-    // A window that loses focus mid-press does not get to forge an Anchor on its way out.
-    aDownAt = 0;
     releaseMouse();
   });
 

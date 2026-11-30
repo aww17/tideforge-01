@@ -97,10 +97,10 @@ const CHECKS = `(() => {
   const { game, world, render } = window.__tideforge;
   const {
     CRAGSTONE, LOAM, CLOUDWOOD, SUNSHARD, SUNSTONE, ANCHOR, DROWNED,
-    EMBERSTONE, DEEPGLASS, STEPSTONE, TIDEWALL, PLATFORM, COLDFIRE,
+    EMBERSTONE, DEEPGLASS, STEPSTONE, PLATFORM, COLDFIRE,
   } = {
     CRAGSTONE: 3, LOAM: 2, CLOUDWOOD: 5, SUNSHARD: 4, SUNSTONE: 7, ANCHOR: 9, DROWNED: 8,
-    EMBERSTONE: 10, DEEPGLASS: 11, STEPSTONE: 12, TIDEWALL: 13, PLATFORM: 14, COLDFIRE: 15,
+    EMBERSTONE: 10, DEEPGLASS: 11, STEPSTONE: 12, PLATFORM: 14, COLDFIRE: 15,
   };
   const results = [];
   const idle = {
@@ -202,12 +202,15 @@ const CHECKS = `(() => {
     game.inventory[SUNSTONE] === 2 && game.inventory[CRAGSTONE] === crag - 3 && game.inventory[LOAM] === loam - 1,
     game.inventory[SUNSTONE] + ' sunstone');
 
-  // Stepstone: V turns two Cragstone into six cheap platform blocks.
+  // Stepstone: V turns two Cragstone and one Emberstone into six cheap builder blocks. After the
+  // FIX 4 merge it is the only cheap builder recipe, so the check now includes the warm ore.
   const cragForSteps = game.inventory[CRAGSTONE];
+  const emberForSteps = game.inventory[EMBERSTONE];
   const stepsBefore = game.inventory[STEPSTONE];
   step(1, { craft: 'stepstone' });
-  check('V forges six Stepstone from two Cragstone',
-    game.inventory[STEPSTONE] === stepsBefore + 6 && game.inventory[CRAGSTONE] === cragForSteps - 2,
+  check('V forges six Stepstone from two Cragstone and one Emberstone',
+    game.inventory[STEPSTONE] === stepsBefore + 6 && game.inventory[CRAGSTONE] === cragForSteps - 2
+      && game.inventory[EMBERSTONE] === emberForSteps - 1,
     game.inventory[STEPSTONE] + ' stepstone');
 
   // The pick: C forges it after a Sunstone, and the HUD fills its tool chip.
@@ -346,8 +349,15 @@ const CHECKS = `(() => {
     game.tide.state.interval === 15 && game.run.charmSeconds === 8 && game.run.shardGoal === 19,
     game.tide.state.interval + ' s / ' + game.run.charmSeconds + ' s charm / ' + game.run.shardGoal + ' shards');
 
-  // The Anchor: A forges one, and armed in a column it holds that column for one rise, then is spent.
+  // The Anchor: Q forges one (A is strafe-left only now), and armed in a column it holds that
+  // column for one rise, then is spent. The key is checked on the shipped forge row and the help
+  // card, not on a copy of the table.
   game.start();
+  const anchorKey = document.querySelector('.recipe[data-id="anchor"] .key');
+  const helpText = document.getElementById('hint').textContent;
+  check('the Anchor is bound to Q, not to the A strafe key',
+    anchorKey && anchorKey.textContent === 'Q' && /Q anchor/.test(helpText) && !/tap A/.test(helpText),
+    (anchorKey ? anchorKey.textContent : 'no row') + ' / ' + helpText.replace(/\s+/g, ' ').trim());
   step(1, { craft: 'anchor' });
   check('the Anchor forge makes an anchor from Cragstone and Loam',
     game.inventory[ANCHOR] === 1 && game.run.anchors === 1, game.inventory[ANCHOR] + ' anchors');
@@ -554,18 +564,26 @@ const CHECKS = `(() => {
   step(1, { break: true });
   check('Coldfire yields to the Deepglass Pick', world.get(18, coldY, 18) === 0, world.get(18, coldY, 18));
 
-  // Tidewall: cheap, placeable, and the one wall the sea does not melt.
+  // FIX 4's merge: the old Tidewall shared Stepstone's job, so it is gone as a block, recipe and
+  // hotbar slot, and Leafpuff is cut as decoration. The hotbar is five blocks + charm + two picks.
   game.start();
-  const cragForWall = game.inventory[CRAGSTONE];
-  const wallsBefore = game.inventory[TIDEWALL] ?? 0;
-  step(1, { craft: 'tidewall' });
-  check('B forges eight Tidewall from two Cragstone and one Loam',
-    game.inventory[TIDEWALL] === wallsBefore + 8 && game.inventory[CRAGSTONE] === cragForWall - 2,
-    game.inventory[TIDEWALL] + ' tidewall');
-  world.set(4, 13, 4, TIDEWALL);
-  game.tide.meltLayer(13);
-  check('Tidewall survives the rise that takes the rock', world.get(4, 13, 4) === TIDEWALL,
-    world.get(4, 13, 4));
+  check('the build set is tight: five blocks and eight hotbar slots',
+    document.querySelectorAll('#hotbar .slot').length === 8
+      && document.querySelectorAll('#hotbar .slot[data-index]').length === 5
+      && !game.craft('tidewall') && game.inventory[13] === undefined,
+    document.querySelectorAll('#hotbar .slot').length + ' slots');
+  check('the hotbar names one job per block',
+    /Meadow/.test(document.getElementById('hotbar').textContent)
+      && /Stepstone/.test(document.getElementById('hotbar').textContent)
+      && /Sunstone/.test(document.getElementById('hotbar').textContent)
+      && /Anchor/.test(document.getElementById('hotbar').textContent)
+      && /Platform/.test(document.getElementById('hotbar').textContent)
+      && !/Leafpuff|Tidewall/.test(document.getElementById('hotbar').textContent),
+    document.getElementById('hotbar').textContent);
+  check('the picks show their break-speed gain in the hotbar',
+    /2\.2x/.test(document.querySelector('.slot.tool').textContent)
+      && /3\.7x/.test(document.querySelector('.slot.tool.deep').textContent),
+    document.querySelector('.slot.tool').textContent);
 
   // Beacon Platform: a Sunstone pad that counts triple for the Beacon's shield.
   game.start();
@@ -604,6 +622,46 @@ const CHECKS = `(() => {
   check('the ambient bed follows the stage',
     typeof game.audio.setMood === 'function' && typeof game.audio.setStage === 'function'
       && typeof game.audio.stageClear === 'function');
+
+  // --- FIX 4's Shield: every tenth mined block banks one (two stored at most), and one spent
+  // Shield turns a sea-fall into a wash-up on the island top instead of a lost run. ------------
+  game.start();
+  check('a fresh run starts with no Shield',
+    game.run.shields === 0
+      && document.getElementById('shield-count').textContent.indexOf('0 / 2') !== -1,
+    document.getElementById('shield-count').textContent);
+  const mineOne = (x, z) => {
+    for (let y = 21; y <= 26; y += 1) world.set(x, y, z, 0);
+    world.set(x, 20, z, 1);
+    game.player.x = x + 0.5;
+    game.player.y = 22;
+    game.player.z = z + 0.5;
+    game.player.vy = 0;
+    game.player.yaw = 0;
+    game.player.pitch = -1.5;
+    step(1, { break: true });
+    step(10);
+  };
+  for (let i = 0; i < 10; i += 1) mineOne(3 + (i % 5), 3 + Math.floor(i / 5));
+  check('ten mined blocks bank a Shield',
+    game.run.shields === 1
+      && document.getElementById('shield-count').textContent.indexOf('1 / 2') !== -1,
+    game.run.shields + ' / ' + document.getElementById('shield-count').textContent);
+  for (let i = 0; i < 20; i += 1) mineOne(3 + (i % 5), 8 + Math.floor(i / 5));
+  check('the Shield stores at most two', game.run.shields === 2, game.run.shields);
+  game.player.y = -2;
+  step(1);
+  check('a Shield absorbs one sea-fall and the run continues',
+    game.run.mode === 'play' && game.run.shields === 1 && game.player.y > game.tide.state.height,
+    game.run.mode + ', shields ' + game.run.shields + ', y ' + game.player.y.toFixed(2));
+  game.player.y = -2;
+  step(1);
+  check('the second Shield is spent the same way',
+    game.run.mode === 'play' && game.run.shields === 0,
+    game.run.mode + ', shields ' + game.run.shields);
+  game.player.y = -2;
+  step(1);
+  check('a sea-fall with no Shield still ends the run', game.run.mode === 'lost', game.run.mode);
 
   // The sea ends the run, and a restart gives a fresh island.
   game.start();
